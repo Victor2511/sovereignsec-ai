@@ -1,0 +1,1 @@
+"""SovereignSec AI core package."""
