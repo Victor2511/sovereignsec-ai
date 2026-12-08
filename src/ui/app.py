@@ -1,6 +1,15 @@
 """Consola local de auditorías y resultados en Streamlit."""
 
+import sys
+from pathlib import Path
+
 import streamlit as st
+
+if not __package__:
+    # El lanzador de Streamlit agrega el directorio del script, no la raíz del proyecto.
+    project_root = str(Path(__file__).resolve().parents[2])
+    if project_root not in sys.path:
+        sys.path.insert(0, project_root)
 
 from src.graph.scenarios import SCENARIOS
 from src.graph.workflow import EVIDENCE_LABELS, Evidence, run_workflow
