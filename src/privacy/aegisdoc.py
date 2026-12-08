@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 from dataclasses import dataclass
-from ipaddress import IPv4Address, IPv4Network
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 from pathlib import Path
 from typing import Literal
 
@@ -36,8 +36,21 @@ _PATTERNS = {
     "cedula_ve": re.compile(r"\b[VE][ -]*[0-9]{6,9}\b|\b[VE][ -]*[0-9]{1,3}(?:\.[0-9]{3}){2}\b", re.IGNORECASE),
 }
 _PRIVATE_NETWORKS = tuple(
-    IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    IPv4Network(network)
+    for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10")
 )
+_IPV6_CANDIDATE = re.compile(r"(?<![\w:.])[0-9a-f:.]{2,45}(?![\w:.])", re.IGNORECASE)
+_IPV6_UNIQUE_LOCAL = IPv6Network("fc00::/7")
+
+
+def _is_internal_ipv6(value: str) -> bool:
+    try:
+        address = IPv6Address(value)
+    except ValueError:
+        return False
+    if address.ipv4_mapped is not None:
+        return any(address.ipv4_mapped in network for network in _PRIVATE_NETWORKS)
+    return address.is_link_local or address.is_loopback or address in _IPV6_UNIQUE_LOCAL
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +109,11 @@ class AegisDoc:
                         continue
                 matches.append((match.start(), match.end(), name))
 
+        for match in _IPV6_CANDIDATE.finditer(text):
+            candidate = match.group().rstrip(".")
+            if ":" in candidate and _is_internal_ipv6(candidate):
+                matches.append((match.start(), match.start() + len(candidate), "ipv6_internal"))
+
         # Une coincidencias superpuestas para no dejar fragmentos del original.
         spans: list[tuple[int, int, str]] = []
         for start, end, name in sorted(matches, key=lambda match: (match[0], -match[1])):
@@ -109,7 +127,8 @@ class AegisDoc:
         counts: Counter[str] = Counter()
         cursor = 0
         for start, end, name in spans:
-            parts.extend((text[cursor:start], self._replacements[name]))
+            marker = self._replacements["ipv4_private" if name == "ipv6_internal" else name]
+            parts.extend((text[cursor:start], marker))
             counts[name] += 1
             cursor = end
         parts.append(text[cursor:])

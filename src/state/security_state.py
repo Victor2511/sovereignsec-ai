@@ -3,13 +3,15 @@
 from typing import Literal, TypedDict
 
 ProfileType = Literal["full", "lite"]
+FindingCategory = Literal["red_team", "blue_team", "cloud_sec", "ai_safety", "grc", "privacy"]
+FindingSeverity = Literal["critical", "high", "medium", "low", "info"]
 
 
 class Finding(TypedDict):
     id: str
     agent: str
-    category: Literal["red_team", "blue_team", "cloud_sec", "ai_safety", "grc", "privacy"]
-    severity: Literal["critical", "high", "medium", "low", "info"]
+    category: FindingCategory
+    severity: FindingSeverity
     title: str
     description: str
     evidence_sanitized: str
