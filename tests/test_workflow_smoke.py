@@ -1,1 +1,152 @@
-"""Prueba de humo (smoke test) del flujo multi-agente."""
+"""Pruebas del grafo real, la CLI y la consola Streamlit con inferencia simulada."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from threading import Barrier, Lock
+from unittest.mock import Mock
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from src.agents._common import AgentRuntime
+from src.graph.scenarios import SCENARIOS
+from src.graph.workflow import Evidence, build_workflow, run_workflow
+from src.main import main
+from src.memory.chroma_store import ChromaStore
+from src.runtime.llm_client import InferenceError, LLMClient
+from src.runtime.profile_manager import load_profile
+from src.state.security_state import Finding, SecurityState
+
+
+@pytest.fixture
+def runtime_factory(tmp_path):
+    def create(name, generate=None, *, capacity=None):
+        profile = load_profile(name, environ={})
+        if capacity is not None:
+            profile = profile.model_copy(update={"max_concurrent_agents": capacity})
+        llm = Mock(spec=LLMClient)
+        llm.generate.return_value = "Revisar controles con el equipo."
+        llm.generate.side_effect = generate
+        store = ChromaStore(tmp_path, profile=profile)
+        return AgentRuntime(profile=profile, store=store, llm=llm)
+
+    return create
+
+
+@pytest.mark.parametrize(
+    ("name", "expected_peak", "capacity"), [("lite", 1, None), ("full", 3, None), ("full", 2, 2)],
+)
+def test_compiles_and_runs_complete_graph(name, expected_peak, capacity, runtime_factory):
+    lock = Lock()
+    barrier = Barrier(expected_peak, timeout=8)
+    active = peak = started = 0
+
+    def generate(prompt, *, sensitivity):
+        nonlocal active, peak, started
+        with lock:
+            started += 1
+            active += 1
+            peak = max(active, peak)
+            first_wave = started <= expected_peak
+        try:
+            if first_wave:
+                barrier.wait()
+            return "Síntesis para analista@example.test."
+        finally:
+            with lock:
+                active -= 1
+
+    runtime = runtime_factory(name, generate, capacity=capacity)
+    scenario = SCENARIOS["CaudalSec"]
+    graph = build_workflow(runtime, scenario.evidence)
+    nodes = set(graph.get_graph().nodes)
+    assert {"prepare", "red_team", "blue_team", "cloud_sec", "ai_safety_grc", "report"} <= nodes
+    assert any(node.startswith("merge_") for node in nodes) == (name == "full")
+
+    result = run_workflow("SOC de contacto@example.test", scenario.evidence, runtime=runtime)
+    assert set(result) == SecurityState.__required_keys__
+    assert peak == expected_peak
+    assert runtime.llm.generate.call_count == 5
+    assert result["contains_sensitive_data"]
+    assert any("email: 1" in entry for entry in result["redaction_log"])
+    assert any("ipv4_private" in entry for entry in result["redaction_log"])
+    assert "[REDACTED_INTERNAL_IP]" in result["sanitized_context"]
+    assert len(result["retrieved_controls"]) == runtime.profile.rag_top_k
+    assert all(set(finding) == Finding.__required_keys__ for finding in result["findings"])
+    assert {"soc-auth-failures", "soc-suspicious-domain", "ai-sensitive-context"} <= {
+        finding["id"] for finding in result["findings"]
+    }
+    assert {"blue_team_sigma_yml", "blue_team_yara", "final_report_md"} <= result["artifacts"].keys()
+    assert "## Anexo técnico" in result["artifacts"]["final_report_md"]
+    assert not result["errors"]
+    for private in ("contacto@example.test", "10.14.2.7", "analista@example.test"):
+        assert private not in json.dumps(result)
+        assert all(private not in call.args[0] for call in runtime.llm.generate.call_args_list)
+
+
+def test_full_graph_keeps_deterministic_findings_when_inference_fails(runtime_factory):
+    def unavailable(*args, **kwargs):
+        raise InferenceError("detalle interno que no debe llegar al reporte")
+
+    runtime = runtime_factory("full", unavailable)
+    scenario = SCENARIOS["ViaLens"]
+    first = run_workflow(scenario.target_scope, scenario.evidence, runtime=runtime)
+    second = run_workflow(scenario.target_scope, scenario.evidence, runtime=runtime)
+    assert first["findings"] == second["findings"]
+    assert first["retrieved_controls"] == second["retrieved_controls"]
+    assert first["errors"] == second["errors"]
+    assert {"iac-open-ingress", "iac-root", "iac-privileged"} <= {f["id"] for f in first["findings"]}
+    assert first["artifacts"]["final_report_md"] == second["artifacts"]["final_report_md"]
+    assert len(first["errors"]) == 5
+    assert "detalle interno" not in first["artifacts"]["final_report_md"]
+
+
+def test_cli_checks_configuration_and_runs_without_a_configured_provider(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CHROMA_PERSIST_DIR", str(tmp_path))
+    monkeypatch.setenv("LLM_PROVIDER", "invalid-provider-for-test")
+
+    assert main(["check", "--profile", "lite"]) == 0
+    status = capsys.readouterr().out
+    assert "Grafo compilado" in status and "Proveedor LLM sin configuración válida." in status
+    executed = subprocess.run(
+        [sys.executable, "src/main.py", "run", "--profile", "full", "--scenario", "ViaLens"],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    report = executed.stdout.decode("utf-8")
+    assert "## Resumen ejecutivo" in report and "Contenedor privilegiado" in report
+    assert "## Anexo técnico" in report
+
+
+def test_streamlit_scenario_audit_filters_and_downloads(runtime_factory, monkeypatch):
+    monkeypatch.setattr("src.graph.workflow.create_runtime", lambda profile: runtime_factory(profile.name))
+    path = Path(__file__).resolve().parents[1] / "src" / "ui" / "app.py"
+    app = AppTest.from_file(str(path), default_timeout=20).run()
+    app.selectbox(key="scenario").select("CaudalSec").run()
+    app.radio[0].set_value("full")
+    app.button[0].click().run()
+
+    assert not app.exception
+    result = app.session_state["last_result"]
+    assert result["profile"] == "full"
+    assert "10.14.2.7" not in result["sanitized_context"]
+    assert app.dataframe
+    assert len(app.get("download_button")) == 3
+
+    app.multiselect(key="severity_filter").set_value(["critical"]).run()
+    assert any("Ningún hallazgo coincide" in info.value for info in app.info)
+    app.selectbox(key="scenario").select("ViaLens").run()
+    assert app.selectbox(key="kind").value == "iac"
+    assert app.text_input(key="filename").value == "compose.yaml"
+    assert not app.exception
+
+
+def test_rejects_empty_evidence_without_creating_runtime(runtime_factory):
+    runtime = runtime_factory("lite")
+    with pytest.raises(ValueError, match="obligatorios"):
+        run_workflow("Laboratorio", Evidence(" "), runtime=runtime)
+    runtime.llm.generate.assert_not_called()

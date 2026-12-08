@@ -23,7 +23,7 @@ def _clip(text: str, budget: int) -> str:
 class AgentRuntime:
     profile: RuntimeProfile
     store: ChromaStore
-    llm: LLMClient
+    llm: LLMClient | None
     aegisdoc: AegisDoc = field(default_factory=AegisDoc)
 
     def complete(
@@ -49,6 +49,7 @@ class AgentRuntime:
             self.aegisdoc.sanitize(control, sensitivity=sensitivity).sanitized_context
             for control in state["retrieved_controls"]
         ]
+        combined_controls = [*previous, *controls] if summarize_all else [*previous[:1], *controls, *previous[1:]]
         by_id = {finding["id"]: finding for finding in [*state["findings"], *findings]}
         updated: SecurityState = {
             **state,
@@ -62,7 +63,7 @@ class AgentRuntime:
             "redaction_log": list(dict.fromkeys([
                 *state["redaction_log"], *scope_result.redaction_log, *context_result.redaction_log,
             ])),
-            "retrieved_controls": list(dict.fromkeys([*controls, *previous]))[: self.profile.rag_top_k],
+            "retrieved_controls": list(dict.fromkeys(combined_controls))[: self.profile.rag_top_k],
             "findings": list(by_id.values()),
             "artifacts": dict(state["artifacts"]),
             "errors": list(state["errors"]),
@@ -93,6 +94,8 @@ class AgentRuntime:
         artifact = f"{agent}_analysis"
         updated["artifacts"].pop(artifact, None)
         try:
+            if self.llm is None:
+                raise InferenceError("No hay cliente de inferencia configurado.")
             answer = self.llm.generate(_clip(prompt, input_budget), sensitivity=sensitivity)
         except (InferenceError, ExternalInferenceBlocked, ValueError):
             updated["errors"].append(f"{agent}: inferencia no disponible.")

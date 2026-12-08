@@ -11,6 +11,20 @@ Plataforma autónoma y soberana de ciberseguridad ofensiva, defensiva (SOC), seg
 2. Instala dependencias: `pip install -r requirements.txt`
 3. Ejecuta las pruebas base: `pytest`
 
+## Consola y CLI
+
+Ejecuta estos comandos desde la raíz del proyecto.
+
+```powershell
+python -m src.main check --profile lite
+python -m src.main run --profile lite --scenario CaudalSec
+python -m streamlit run src/ui/app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
+```
+
+En Streamlit puedes editar los escenarios sintéticos de SovereignSec AI, CaudalSec y ViaLens, seleccionar el perfil, filtrar hallazgos y descargar el informe Markdown. Para analizar un archivo desde la CLI, usa `python -m src.main run --scope "Auditoría local" --kind iac --evidence-file compose.yaml`. Los tipos de evidencia son `notes`, `http`, `logs` e `iac`.
+
+`run_workflow()` compila el grafo, sanea la evidencia y carga el catálogo normativo. `lite` ejecuta los agentes en secuencia. `full` los agrupa con el límite de concurrencia del perfil y consolida los resultados en el orden declarado. Si falla la inferencia, el informe conserva los hallazgos deterministas y registra la incidencia.
+
 ## Núcleo de privacidad e inferencia
 
 `load_profile()` toma `PROFILE` del entorno del proceso o de `.env` y usa `lite` cuando la variable está ausente. Los parámetros de ambos perfiles se definen en `config/profiles.yaml`.
