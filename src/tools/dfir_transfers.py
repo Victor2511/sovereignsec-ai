@@ -13,6 +13,8 @@ def describe_bytes(data: bytes) -> str:
     preview = data[:65536].lower()
     if data.startswith(b"MZ"):
         description = "cabecera MZ"
+    elif data.startswith(b"\x7fELF"):
+        description = "firma ELF"
     elif b"<%@ page" in preview or b"<script runat=" in preview:
         description = "directiva o bloque de servidor compatible con ASP.NET"
     elif re.match(rb"\s*(?:<!doctype html|<html|<head|<body)", preview):
@@ -38,11 +40,12 @@ def _smb_messages(payload):
 
 
 class Transfers:
-    def __init__(self):
+    def __init__(self, on_response=None):
         self._create = {}
         self._handles = {}
         self._pending = {}
         self._http = defaultdict(deque)
+        self._on_response = on_response
 
     def smb(self, payload, connection, reference, timestamp, evidence):
         for message in _smb_messages(payload):
@@ -173,6 +176,8 @@ class Transfers:
         if body and method != "HEAD":
             evidence.add("http_body_review", target, ref, timestamp=timestamp)
             if complete and not partial_content and status[1].startswith(b"2"):
+                if inspection and self._on_response:
+                    self._on_response(flow, target, inspection, inspection_ref, timestamp)
                 inspect_http_payload(inspection, target, inspection_ref, timestamp, evidence)
 
     def is_head_response(self, flow):

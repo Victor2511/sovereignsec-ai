@@ -13,6 +13,7 @@ import dpkt
 from src.privacy.aegisdoc import AegisDoc
 from src.tools.dfir_evidence import CaseEvidence, EvidenceBuilder
 from src.tools.dfir_native import inspect_tshark
+from src.tools.network_evidence import NetworkEvidence
 from src.tools.dfir_transfers import Transfers
 from src.tools.network_forensics import PORT_SCAN_THRESHOLD, analyze_network_logs, normalize_domain
 from src.tools.pcap_ingestor import ForensicInputError, _HTTP, _dns_queries, _frames, _ip_packet, summarize_pcap
@@ -230,7 +231,8 @@ def analyze_capture(
     file_requests = set()
     web_accesses = {}
     callbacks = {}
-    transfers = Transfers()
+    trace = NetworkEvidence()
+    transfers = Transfers(trace.response)
     stream_ids = {}
 
     def http_reference(flow, first, last):
@@ -271,6 +273,8 @@ def analyze_capture(
                 syns[source, destination, packet.sport, packet.dport] = number
             reverse = (destination, source, packet.dport, packet.sport)
             direct = (source, destination, packet.sport, packet.dport)
+            trace.packet(direct, number, packet.data,
+                            syn=packet.flags & (dpkt.tcp.TH_SYN | dpkt.tcp.TH_ACK) == dpkt.tcp.TH_SYN)
             if packet.flags & (dpkt.tcp.TH_SYN | dpkt.tcp.TH_ACK) == dpkt.tcp.TH_SYN and timestamp:
                 preceding = web_accesses.get((destination, source))
                 if preceding:
@@ -340,6 +344,7 @@ def analyze_capture(
     for flow, pending in buffers.items():
         flush_http(flow, pending[2], pending[3], pending[4], False)
     inspect_tshark(data, max_packets, evidence, progress=progress)
+    trace.finish(evidence)
     evidence.limitations.append(
         f"Reconstrucción TCP contigua: hasta {stream_bytes // 1024} KiB pendientes por dirección. "
         "Los huecos, segmentos fuera de orden y cifrado pueden impedir la reconstrucción local."

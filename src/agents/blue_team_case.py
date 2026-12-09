@@ -791,6 +791,47 @@ def _network_artifact_answer(case, intent, filenames, focus_pid):
     return CaseAnswer("\n".join(lines), "field", focus_pid) if lines else None
 
 
+_NETWORK_EVIDENCE_FIELDS = (
+    (r"\b(?:validation|validacion|throwable|patch|parche|correccion)\b", "network_patch"),
+    (r"\b(?:cve|identificador.*vulnerab)\b", "network_cve"),
+    (r"\b(?:second|segund[oa]|secundari[oa])\b.*\bc2\b|\bc2\b.*\b(?:second|segund[oa]|secundari[oa])\b", "http_artifact_server"),
+    (r"\b(?:server|servidor|ip)\b.*\b(?:download|descarga)\b|\b(?:download|descarga)\b.*\b(?:server|servidor|ip)\b", "http_artifact_server"),
+    (r"\b(?:java|clase|class)\b.*\bxml\b|\bxml\b.*\b(?:java|clase|class)\b", "http_xml_java_class"),
+    (r"\b(?:ejecutable|executable|binario|dropped)\b.*\b(?:shell|dropped|servidor|server|descargad\w*|download\w*)\b|"
+     r"\b(?:reverse shell|shell inversa)\b.*\b(?:ejecutable|executable)\b", "http_executable_name"),
+    (r"\b(?:port|puerto)\b.*\b(?:service|servicio|exploit\w*|explot\w*|vulnerab\w*)\b|\b(?:servicio|service)\b.*\b(?:port|puerto)\b", "network_service_port"),
+    (r"\b(?:service|servicio)\b.*\b(?:vulnerab\w*|exploit\w*|explot\w*|identified|identificado)\b|\bnombre del servicio\b", "network_service"),
+    (r"\bc2\b.*\bip\b|\bip\b.*\bc2\b", "network_c2_candidate"),
+)
+_NETWORK_EVIDENCE_LABELS = {
+    "network_service": "Servicio identificado",
+    "network_service_port": "Puerto de entrada observado",
+    "network_c2_candidate": "IP candidata del canal posterior",
+    "http_artifact_server": "IP del servidor de descarga del ejecutable. Su función como C2 queda sin confirmar",
+    "http_xml_java_class": "Clase literal declarada en el XML",
+    "http_executable_name": "Nombre del ejecutable transferido. Escritura en disco sin verificar",
+    "network_followup_peer": "IP observada en una conexión posterior a la transferencia. La relación es temporal",
+    "network_cve": "CVE compatible con la secuencia observada",
+    "network_patch": "Clase y método de la validación, según el fabricante",
+}
+
+
+def _network_evidence_answer(case, intent, focus_pid):
+    if re.search(r"\b(?:sha-?256|time.?date.?stamp|compile timestamp|creation time|ruta completa)\b", intent):
+        return None
+    observed = _all(case)
+    for pattern, kind in _NETWORK_EVIDENCE_FIELDS:
+        if re.search(pattern, intent):
+            matches = [(item, fact) for item, fact in observed if fact.kind == kind]
+            if not matches:
+                continue
+            return CaseAnswer("\n\n".join(
+                f"{fact.value}\n{_NETWORK_EVIDENCE_LABELS[kind]} · {'Inferido' if fact.certainty == 'inferred' else 'Observado'} · {_reference(item, fact)}"
+                for item, fact in matches[:6]
+            ), "field", focus_pid)
+    return None
+
+
 def _answer_case(
     case: tuple[CaseEvidence, ...], question: str, *, mode: CaseMode = "auto", focus_pid: str | None = None,
 ) -> CaseAnswer:
@@ -821,6 +862,8 @@ def _answer_case(
             return CaseAnswer("El archivo nombrado no está incorporado al caso.", "field", focus_pid)
         return CaseAnswer(render_case_report(case), "report", focus_pid)
     intent = _FILE.sub(" ", query)
+    if network_answer := _network_evidence_answer(case, intent, focus_pid):
+        return network_answer
     known_sources = _known_sources(query)
     memory_selected = "memory" in known_sources or any(item.source == "memory" for item in named)
     shell_context = re.search(r"\b(?:reverse shell|shell inversa)\b", intent)
@@ -1419,6 +1462,12 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
         lines.append("Señales para triaje: " + _md(", ".join(findings)) + ".")
     if overlaps:
         lines.append(f"Se correlacionaron {len(overlaps)} valores idénticos en fuentes distintas.")
+    network_evidence_rows = [(item, fact) for item, fact in observed if fact.kind in _NETWORK_EVIDENCE_LABELS]
+    if network_evidence_rows:
+        lines.extend(("", "### Servicios, transferencias y actividad de red"))
+        lines.extend(f"- {_NETWORK_EVIDENCE_LABELS[fact.kind]} · {_md(fact.value)} · "
+                     f"{'Inferido' if fact.certainty == 'inferred' else 'Observado'} · {_md(_reference(item, fact))}"
+                     for item, fact in network_evidence_rows)
     if http_artifacts:
         lines.extend(("", "### Artefactos y cargas extraídas de red"))
         for item, fact in http_artifacts:
@@ -1599,7 +1648,10 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
                 f'content:"{domain}"; nocase; bsize:{len(domain)}; sid:{9100000 + index}; rev:1;)'
             )
         lines.append("~~~")
-    if not any((domains, hashes, network_hashes, scan, incident_lines, http_hunts)):
+    if network_evidence_rows:
+        lines.append("Correlaciona en NDR y registros del servicio las sesiones observadas con las descargas y conexiones posteriores. "
+                     "En EDR, comprueba la creación de los archivos y la actividad del proceso asociado.")
+    if not any((domains, hashes, network_hashes, scan, incident_lines, http_hunts, network_evidence_rows)):
         lines.append("Sin indicadores para una consulta específica. Amplía las fuentes antes de definir reglas.")
     lines.extend(("", "## 6. Contención, erradicación y remediación", "",
                   "1. Preserva originales y exportaciones, verifica sus SHA-256 y documenta la cadena de custodia.",

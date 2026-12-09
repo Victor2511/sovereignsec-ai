@@ -132,6 +132,85 @@ def test_ui_questions_distinguish_loaded_file_artifacts_and_sample_assessment():
     assert "no está incorporado" in answer_case(case, "Qué encontraste en otro.pcapng?").text
 
 
+def test_openwire_case_fields_and_report_from_passive_capture(monkeypatch):
+    monkeypatch.setattr("src.tools.capture_forensics.inspect_tshark", lambda *args, **kwargs: None)
+    output = io.BytesIO()
+    writer = dpkt.pcap.Writer(output)
+    host, peer, download = (bytes(ip) for ip in ((10, 0, 0, 7), (192, 0, 2, 14), (198, 51, 100, 27)))
+
+    def send(source, destination, sport, dport, data=b"", *, syn=False):
+        packet = dpkt.tcp.TCP(sport=sport, dport=dport, data=data,
+                              flags=dpkt.tcp.TH_SYN if syn else dpkt.tcp.TH_ACK)
+        writer.writepkt(_frame(packet, source, destination))
+
+    def reply(source, sport, dport, data):
+        send(source, host, sport, dport,
+             b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data)
+
+    send(peer, host, 40100, 61616, syn=True)
+    send(host, peer, 61616, 40100, b"\0\0\0\r\x01ActiveMQ\0\0\0\x0c")
+    send(peer, host, 40100, 61616, b"org.springframework.context.support.ClassPathXmlApplicationContext")
+    send(host, peer, 42000, 8000, b"GET /file.xml HTTP/1.1\r\n\r\n")
+    reply(peer, 8000, 42000, b'<beans><bean class="java.lang.ProcessBuilder"/></beans>')
+    send(host, download, 43000, 80, b"GET /fixture-bin HTTP/1.1\r\n\r\n")
+    reply(download, 80, 43000, b"\x7fELF\x02\x01" + bytes(58))
+    send(host, peer, 44000, 443, syn=True)
+    send(host, peer, 44000, 443, b"client bytes")
+    send(peer, host, 443, 44000, b"server bytes")
+
+    case = (analyze_capture(output.getvalue(), "fixture.pcap"),)
+    questions = {
+        "What is the IP of the C2 server?": "192.0.2.14",
+        "What is the port number of the service the adversary exploited?": "61616",
+        "What is the name of the service found to be vulnerable?": "Apache ActiveMQ",
+        "What is the IP of the second C2 server?": "198.51.100.27",
+        "What is the name of the reverse shell executable dropped on the server?": "fixture-bin",
+        "What Java class was invoked by the XML file?": "java.lang.ProcessBuilder",
+        "What is the CVE?": "CVE-2023-46604",
+        "Which Java class and method received the Throwable validation?": "BaseDataStreamMarshaller.createThrowable",
+        "¿Cuál fue el puerto explotado?": "61616",
+    }
+    for question, expected in questions.items():
+        assert answer_case(case, question).text.startswith(expected + "\n")
+    assert "C2 queda sin confirmar" in answer_case(case, "IP del segundo C2").text
+    report = render_case_report(case)
+    assert "Servicios, transferencias y actividad de red" in report
+    assert "escritura local no verificada" in report and "paquete 8 (SYN saliente" in report
+
+
+def test_network_evidence_is_available_without_openwire_or_challenge_name(monkeypatch):
+    monkeypatch.setattr("src.tools.capture_forensics.inspect_tshark", lambda *args, **kwargs: None)
+    output = io.BytesIO()
+    writer = dpkt.pcap.Writer(output)
+    client, server = bytes((10, 0, 0, 7)), bytes((192, 0, 2, 32))
+
+    def send(source, destination, sport, dport, data=b"", *, syn=False):
+        writer.writepkt(_frame(dpkt.tcp.TCP(sport=sport, dport=dport, data=data,
+                               flags=dpkt.tcp.TH_SYN if syn else dpkt.tcp.TH_ACK), source, destination))
+
+    def artifact(port, path, body):
+        send(client, server, port, 8080, b"GET " + path + b" HTTP/1.1\r\n\r\n")
+        send(server, client, 8080, port,
+             b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+
+    send(client, server, 40000, 2222, syn=True)
+    send(server, client, 2222, 40000, b"SSH-2.0-fixture\r\n")
+    artifact(40001, b"/settings.xml", b'<bean class="internal.example.Worker"/>')
+    artifact(40002, b"/utility.exe", _pe())
+    send(client, server, 40003, 4443, syn=True)
+    send(client, server, 40003, 4443, b"outbound")
+    send(server, client, 4443, 40003, b"inbound")
+
+    case = (analyze_capture(output.getvalue(), "incident.pcap"),)
+    assert answer_case(case, "¿Cuál es el nombre del servicio identificado?").text.startswith("SSH\n")
+    assert answer_case(case, "¿Qué clase Java aparece en el XML?").text.startswith("internal.example.Worker\n")
+    assert answer_case(case, "¿Cuál es el nombre del ejecutable descargado?").text.startswith("utility.exe\n")
+    assert answer_case(case, "¿Cuál es la IP del servidor de descarga?").text.startswith("192.0.2.32\n")
+    assert not any(fact.kind in {"network_cve", "network_c2_candidate"} for fact in case[0].observations)
+    assert any(fact.kind == "network_followup_peer" and "4443" in fact.reference for fact in case[0].observations)
+    assert "La relación es temporal" in render_case_report(case)
+
+
 def test_pcap_only_resolves_url_ip_and_script_questions():
     output = io.BytesIO()
     writer = dpkt.pcap.Writer(output)
