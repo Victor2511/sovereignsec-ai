@@ -54,6 +54,63 @@ ChromaDB usa `CHROMA_PERSIST_DIR` (por defecto, `data/chroma_db` dentro del proy
 
 ## Agentes de análisis
 
+### Caso Blue Team · SOC y DFIR
+
+Abre la pestaña **Caso Blue Team** para combinar PCAP/PCAPNG, exportaciones JSON de Volatility 3 y muestras. Incorpora cada exportación con su plugin (`info`, `pslist`, `pstree`, `cmdline`, `netscan`, `dlllist`, `malfind`, `svcscan` o `modules`). El hilo conserva las observaciones saneadas para preguntas de seguimiento. **Cerrar y limpiar caso** descarta el caso activo de la sesión.
+
+El modo **Campo** devuelve valores y referencias literales con su certeza. El modo **Informe forense** organiza cronología, fuentes, correlaciones, marcos defensivos, detecciones y remediación. El modo **Automático** elige el informe al pedirlo explícitamente. Las consultas del caso se resuelven localmente sobre observaciones estructuradas.
+
+```powershell
+python -m src.main dfir --pcap red.pcapng --question "¿Cuál fue la ruta UNC?"
+python -m src.main dfir --volatility info=info.json --question "¿Cuál es la base del kernel?"
+python -m src.main dfir --memory-dump memdump.mem --question "¿Cuál es la base del kernel?"
+python -m src.main dfir --memory-dump /mnt/c/casos/memdump.mem --memory-plugin filescan --question "¿Qué archivos ves en memoria?"
+python -m src.main dfir --sample muestra.bin --yara reglas.yar --question "¿Qué familia sugiere la muestra?"
+python -m src.main dfir --pcap red.pcapng --volatility netscan=netscan.json --sample muestra.bin --mode report
+```
+
+El caso acepta hasta 12 archivos. En Streamlit, usa **Ruta local de un volcado .mem grande** para abrir el original desde disco sin pasar por el límite de subida de 25 MiB. Inicia el servidor en `127.0.0.1` como en el ejemplo de este README, o configura `DFIR_LOCAL_ROOT` con la carpeta que el servidor puede leer. Desde Windows puedes usar una ruta de unidad o su equivalente `/mnt/c/...`. Las rutas nativas de Kali se resuelven mediante WSL cuando está disponible.
+
+Volatility ejecuta plugins offline según la consulta. Elige **Plugins del volcado local** en la interfaz o repite `--memory-plugin` en la CLI para seleccionar plugins explícitamente. La caché `data/dfir_cache/` conserva observaciones filtradas por huella y plugin. Para una compilación de Windows que requiere símbolos, configura `DFIR_SYMBOLS_DIR` en Streamlit o usa `--memory-symbols` en la CLI. También se aceptan exportaciones JSON y TSV.
+
+Para capturas, el caso usa TShark cuando está disponible y complementa el resultado con el parser local. El límite de reconstrucción TCP es configurable de 0,5 a 4 MiB por mensaje mediante la interfaz o `--stream-mib`. Las respuestas sobre contenido citan bytes, huellas, confirmaciones y estados observados. La interfaz muestra el inventario de herramientas locales y de Kali en **Entorno de análisis**.
+
+#### Aprovisionamiento de herramientas en Kali WSL
+
+Para habilitar instalación automática, establece `DFIR_WSL_AUTO_INSTALL=1` en `.env` o en el entorno del servidor. El caso primero busca las herramientas del entorno virtual y Windows, luego las instaladas en `kali-linux`. Si necesita una herramienta faltante, solicita un paquete fijo del repositorio configurado en Kali. APT usa `sudo -n`, por lo que necesita autorización no interactiva ya configurada para esos comandos. El modo está pensado para un servidor de análisis administrado. [Interoperabilidad de Windows y WSL](https://learn.microsoft.com/en-us/windows/wsl/interop)
+
+Las consultas al inventario solo detectan instalaciones. La ingesta puede solicitar `tshark`, `tcpdump`, `binutils`, `volatility3`, `python3-yara` o `upx-ucl` según la capacidad que falta. El código vuelve a detectar el ejecutable después de APT. Si Kali, los permisos o el paquete faltan, conserva el análisis disponible y acepta exportaciones forenses. Los resultados y las limitaciones se muestran en Campo e Informe. [Repositorio de Kali](https://pkg.kali.org/)
+
+Para un volcado de 1 GiB o más, la CLI permite cinco minutos por plugin de forma predeterminada. Ajusta este plazo con `--memory-timeout` de 30 a 900 segundos o desde **Plugins del volcado local** en Streamlit. El volcado se lee desde disco y la caché conserva observaciones filtradas.
+
+```powershell
+python -m src.main dfir --pcap C:/casos/capture.pcapng --mode report
+python -m src.main dfir --memory-dump /mnt/c/casos/memdump.mem --memory-plugin info --memory-timeout 300 --question "¿Cuál es la base del kernel?"
+python -m src.main dfir --sample C:/casos/muestra.exe --unpacked-sample C:/casos/copia.exe --question "¿Qué APIs y cadenas se observaron?"
+```
+
+Para muestras, usa `pefile`, cadenas ASCII/UTF-16, hashes y reglas YARA locales. Cuando existe, se usa también `strings` para cadenas ASCII con offsets. El informe separa dominios compatibles con tráfico del sistema de los pivotes de investigación y exporta el inventario y el Markdown localmente.
+
+Pregunta «¿Qué cadenas relevantes aparecen en la muestra?» para ver FQDN, IP, URL sin parámetros, rutas, claves de registro e indicios de herramientas. El triaje de empaquetado distingue las importaciones del stub de las observaciones de una copia descomprimida. La entropía alta se registra como indicio, sin asignarle automáticamente una familia o un empaquetador.
+
+Para revisar importaciones, pregunta «¿Qué APIs aparecen en la tabla PE y cuáles son compatibles con el stub?». Para analizar una copia obtenida en el laboratorio, adjúntala a la muestra original en Streamlit o usa `--unpacked-sample copia.bin`. El caso registra la huella de cada archivo y la procedencia de sus observaciones.
+
+La opción `--native-upx` de la CLI (o `DFIR_NATIVE_UPX=1` en el servidor de Streamlit) prueba UPX local o en Kali cuando coinciden firma y secciones UPX y falta una copia aportada. Opera sobre archivos temporales. Para muestras no confiables, usa una copia obtenida en un entorno aislado. [Consideraciones de seguridad de UPX](https://github.com/upx/upx/blob/devel/doc/upx-doc.html)
+
+**Entorno de análisis** detecta Ghidra e IDA en `PATH` o mediante `DFIR_GHIDRA_HOME` (raíz de Ghidra) y `DFIR_IDA_PATH` (ruta al ejecutable). Genera la exportación en tu herramienta y adjúntala en Streamlit o con `--ghidra-export ghidra.json` o `--ida-export ida.json`. El adaptador importa JSON normalizado y comprueba el SHA-256 contra la muestra original o la copia adjunta. El límite por exportación es de 2 MiB y todas las listas son opcionales. Los offsets de archivo son enteros decimales y las direcciones se expresan como texto hexadecimal. Las cadenas se cotejan con los bytes del binario.
+
+```json
+{
+  "sha256": "<SHA-256 del archivo analizado>",
+  "imports": [{"module": "KERNEL32.dll", "name": "VirtualAlloc", "address": "0x401020"}],
+  "functions": [{"name": "entry", "address": "0x401000"}],
+  "strings": [{"value": "lab.example.test", "file_offset": 512}],
+  "xrefs": [{"from": "0x401000", "to": "0x401020"}]
+}
+```
+
+Para analizar una captura guardada, ejecuta `python -m src.main run --profile lite --evidence-file captura.pcapng` o selecciónala en **Registros SOC** en Streamlit. Se admiten PCAP, PCAPNG y logs de texto, JSON, JSONL o CSV de hasta 25 MiB. La ingesta analiza hasta 5000 paquetes por defecto, agrega bytes declarados por flujo y muestra el resumen redactado en **Privacidad**. La inspección DNS y HTTP cubre mensajes completos disponibles en un paquete. En HTTP se conservan el método, el host, una ruta generalizada y la familia del User-Agent.
+
 Construye un `AgentRuntime` con el perfil del estado, un `ChromaStore` inicializado con el catálogo y un `LLMClient` del mismo perfil. Cada agente devuelve un nuevo `SecurityState` con los hallazgos, controles y artefactos correspondientes.
 
 ```python

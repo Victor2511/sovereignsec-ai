@@ -1,0 +1,197 @@
+"""Espacio de caso local para Blue Team."""
+
+import json
+import os
+import tempfile
+from dataclasses import asdict, replace
+from pathlib import Path
+
+import streamlit as st
+
+from src.agents.blue_team_case import add_case_evidence, answer_case, memory_plugins_for_question, render_case_report
+from src.privacy.aegisdoc import AegisDoc
+from src.runtime.llm_client import LLMClient
+from src.runtime.profile_manager import load_environment, load_profile
+from src.tools.capture_forensics import analyze_capture
+from src.tools.dfir_evidence import clean_text
+from src.tools.dfir_native import tool_inventory
+from src.tools.memory_forensics import (
+    MEMORY_PLUGINS, analyze_memory_dump, parse_volatility, register_memory_dump, resolve_local_path,
+)
+from src.tools.pcap_ingestor import ForensicInputError, MAX_EVIDENCE_BYTES
+from src.tools.reverse_exports import MAX_REVERSE_EXPORT_BYTES, REVERSE_TOOLS
+from src.tools.sample_forensics import MAX_YARA_BYTES, analyze_sample
+
+
+def _clear_case() -> None:
+    for key in ("dfir_sources", "dfir_history", "dfir_pid", "dfir_question", "dfir_disk", "dfir_dump_path"):
+        st.session_state.pop(key, None)
+    st.session_state["dfir_generation"] = st.session_state.get("dfir_generation", 0) + 1
+
+
+def _local_root():
+    configured = os.environ.get("DFIR_LOCAL_ROOT")
+    if configured:
+        return resolve_local_path(configured)
+    if st.get_option("server.address") in ("127.0.0.1", "::1", "localhost"):
+        return None
+    raise ForensicInputError("Para abrir rutas locales, inicia Streamlit en 127.0.0.1 o configura DFIR_LOCAL_ROOT.")
+
+
+def _run_disk_plugins(case, plugins):
+    dump = st.session_state.get("dfir_disk")
+    if dump is None or not plugins:
+        return case
+    symbols = os.environ.get("DFIR_SYMBOLS_DIR")
+    status = st.status("Analizando la memoria desde disco…", expanded=True)
+    try:
+        result = analyze_memory_dump(
+            dump, symbols=Path(symbols) if symbols else None, plugins=tuple(plugins),
+            progress=lambda plugin: status.write(f"windows.{plugin}"),
+            tool_progress=status.write, timeout=st.session_state.get("dfir_memory_timeout"),
+        )
+    except (ForensicInputError, OSError) as error:
+        status.update(label="No se pudo analizar el volcado", state="error", expanded=True)
+        status.write(str(error) if isinstance(error, ForensicInputError) else "Revisa el acceso al archivo y a los símbolos.")
+        return case
+    previous = next((item for item in case if item.sha256 == dump.sha256 and item.disk_backed), None)
+    if previous is not None:
+        result = replace(result, observations=tuple(dict.fromkeys((*previous.observations, *result.observations))),
+                         limitations=tuple(dict.fromkeys((*previous.limitations, *result.limitations))))
+    updated = tuple(item for item in case if not (item.sha256 == dump.sha256 and item.disk_backed))
+    case = add_case_evidence(updated, result)
+    st.session_state["dfir_sources"] = case
+    status.update(label="Análisis de memoria finalizado", state="complete", expanded=False)
+    return case
+
+
+def show_dfir_case(profile=None) -> None:
+    st.subheader("Caso Blue Team")
+    st.caption("PCAP y PCAPNG, volcados de memoria, exportaciones de Volatility y análisis estático de muestras.")
+    st.button("Cerrar y limpiar caso", on_click=_clear_case, key="dfir_clear")
+    generation = st.session_state.get("dfir_generation", 0)
+    case = st.session_state.get("dfir_sources", ())
+    with st.expander("Entorno de análisis"):
+        if st.button("Detectar herramientas locales y de Kali", key="dfir_tools"):
+            with st.spinner("Comprobando herramientas disponibles…"):
+                st.session_state["dfir_inventory_tools"] = tool_inventory()
+        if inventory := st.session_state.get("dfir_inventory_tools"):
+            st.dataframe([{"Herramienta": tool, "Entorno": location} for tool, location in inventory.items()], hide_index=True)
+    with st.expander("Añadir evidencia", expanded=not case):
+        with st.form("dfir_ingestion"):
+            capture = st.file_uploader("Captura", type=["pcap", "pcapng"], key=f"dfir_capture_{generation}")
+            stream_mib = st.selectbox("Límite por mensaje TCP (MiB)", (0.5, 1, 2, 4), index=2, key="dfir_stream_mib")
+            plugin = st.selectbox("Plugin de memoria", MEMORY_PLUGINS, key="dfir_plugin")
+            memory = st.file_uploader("Memoria (.mem o exportación de Volatility)", type=["mem", "json", "txt", "tsv"], key=f"dfir_memory_{generation}")
+            dump_path = st.text_input("Ruta local de un volcado .mem grande", key=f"dfir_dump_path_{generation}")
+            st.caption("La ruta abre el volcado desde disco. La carga por HTTP conserva el límite de 25 MiB.")
+            sample = st.file_uploader("Muestra para análisis estático", key=f"dfir_sample_{generation}")
+            copy = st.file_uploader("Copia descomprimida (opcional)", key=f"dfir_unpacked_{generation}")
+            reverse_uploads = {
+                tool: st.file_uploader(f"Exportación JSON de {tool} (opcional)", type=["json"],
+                                       key=f"dfir_{tool.lower()}_{generation}")
+                for tool in REVERSE_TOOLS
+            }
+            rules = st.file_uploader("Reglas YARA locales (opcional)", type=["yar", "yara"], key=f"dfir_yara_{generation}")
+            ingest = st.form_submit_button("Incorporar archivos", type="primary")
+        if ingest:
+            try:
+                if not (capture or memory or sample or dump_path.strip()):
+                    raise ForensicInputError("Selecciona al menos un archivo de evidencia.")
+                if sample is None and (rules or copy or any(reverse_uploads.values())):
+                    raise ForensicInputError("Adjunta la muestra original junto a sus archivos complementarios.")
+                with st.status("Extrayendo observaciones…") as status:
+                    if capture is not None:
+                        case = add_case_evidence(case, analyze_capture(
+                            capture.read(MAX_EVIDENCE_BYTES + 1), capture.name,
+                            stream_bytes=int(stream_mib * 1024 * 1024),
+                            progress=status.write,
+                        ))
+                    if memory is not None:
+                        if memory.name.lower().endswith(".mem"):
+                            with tempfile.TemporaryDirectory(prefix="sovereignsec-upload-") as directory:
+                                path = Path(directory) / "upload.mem"
+                                path.write_bytes(memory.read(MAX_EVIDENCE_BYTES + 1))
+                                case = add_case_evidence(case, analyze_memory_dump(path, tool_progress=status.write))
+                        else:
+                            case = add_case_evidence(case, parse_volatility(
+                                memory.read(MAX_EVIDENCE_BYTES + 1), memory.name, plugin,
+                            ))
+                    if sample is not None:
+                        yara_data = rules.read(MAX_YARA_BYTES + 1) if rules is not None else None
+                        exports = {tool: export.read(MAX_REVERSE_EXPORT_BYTES + 1)
+                                   for tool, export in reverse_uploads.items() if export is not None}
+                        case = add_case_evidence(case, analyze_sample(
+                            sample.read(MAX_EVIDENCE_BYTES + 1), sample.name, rules_text=yara_data,
+                            unpacked_data=copy.read(MAX_EVIDENCE_BYTES + 1) if copy is not None else None,
+                            unpacked_filename=copy.name if copy is not None else None,
+                            reverse_exports=exports, native_upx=load_environment().get("DFIR_NATIVE_UPX") == "1",
+                            progress=status.write,
+                        ))
+                    if dump_path.strip():
+                        with st.spinner("Verificando la huella del volcado sin cargarlo en RAM…"):
+                            dump = register_memory_dump(dump_path.strip(), root=_local_root())
+                        if not any(item.sha256 == dump.sha256 and item.disk_backed for item in case):
+                            case = add_case_evidence(case, dump.evidence())
+            except ForensicInputError as error:
+                st.error(str(error))
+            except OSError:
+                st.error("No se pudo leer el archivo o ejecutar el analizador local.")
+            else:
+                if dump_path.strip():
+                    st.session_state["dfir_disk"] = dump
+                st.session_state["dfir_sources"] = case
+                st.session_state["dfir_generation"] = generation + 1
+                st.rerun()
+
+    downloads = st.container()
+    if "dfir_disk" in st.session_state:
+        with st.expander("Plugins del volcado local"):
+            selected = st.multiselect("Plugins offline", MEMORY_PLUGINS, key="dfir_dump_plugins")
+            st.number_input("Plazo por plugin (segundos)", 30, 900, 300, step=30, key="dfir_memory_timeout")
+            if st.button("Ejecutar plugins seleccionados", key="dfir_run_plugins") and selected:
+                case = _run_disk_plugins(case, tuple(selected))
+    mode = st.selectbox("Modo de respuesta", ["auto", "field", "report"], key="dfir_mode",
+                        format_func={"auto": "Automático", "field": "Campo", "report": "Informe forense"}.__getitem__)
+    report_preview = st.container()
+    history = st.session_state.get("dfir_history", [])
+    question = st.chat_input("Pregunta sobre el caso", key="dfir_question", max_chars=2000)
+    if question:
+        case = _run_disk_plugins(case, memory_plugins_for_question(question, mode))
+        settings = load_environment()
+        llm = (LLMClient(load_profile(profile, environ=settings), environ=settings, timeout=5)
+               if case and settings.get("LLM_PROVIDER", "ollama") == "ollama" else None)
+        answer = answer_case(case, question, mode=mode, focus_pid=st.session_state.get("dfir_pid"), llm=llm)
+        st.session_state["dfir_pid"] = answer.focus_pid
+        history = [*history, (clean_text(AegisDoc(), question), answer)][-20:]
+        st.session_state["dfir_history"] = history
+
+    if case:
+        report = render_case_report(case)
+        with downloads:
+            st.dataframe([
+                {"Fuente": source.source, "Archivo": source.name, "SHA-256": source.sha256,
+                 "Observaciones": len(source.observations)}
+                for source in case
+            ], hide_index=True)
+            st.download_button(
+                "Descargar inventario saneado",
+                json.dumps([asdict(source) for source in case], ensure_ascii=False, indent=2),
+                "caso-blue-team.json", "application/json", key="dfir_inventory",
+            )
+            st.download_button(
+                "Descargar informe forense", report, "informe-blue-team.md", "text/markdown", key="dfir_active_report",
+            )
+        if mode == "report":
+            report_preview.markdown(report)
+
+    for index, (prompt, answer) in enumerate(history):
+        with st.chat_message("user"):
+            st.text(prompt)
+        with st.chat_message("assistant"):
+            if answer.mode == "report":
+                st.markdown(answer.text)
+                st.download_button("Descargar informe", answer.text, "informe-blue-team.md", "text/markdown",
+                                   key=f"dfir_report_{index}")
+            else:
+                st.code(answer.text, language="text", wrap_lines=True)

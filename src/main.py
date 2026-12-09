@@ -8,8 +8,64 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.graph.scenarios import SCENARIOS
+from src.agents.blue_team_case import add_case_evidence, answer_case, memory_plugins_for_question
 from src.graph.workflow import EVIDENCE_LABELS, Evidence, build_workflow, create_runtime, run_workflow
 from src.runtime.profile_manager import load_profile
+from src.tools.capture_forensics import analyze_capture
+from src.tools.memory_forensics import (
+    DEFAULT_DUMP_PLUGINS, MEMORY_PLUGINS, analyze_memory_dump, parse_volatility, resolve_local_path,
+)
+from src.tools.pcap_ingestor import CAPTURE_SUFFIXES, ForensicInputError, LOG_SUFFIXES, MAX_EVIDENCE_BYTES, read_network_evidence
+from src.tools.reverse_exports import MAX_REVERSE_EXPORT_BYTES
+from src.tools.sample_forensics import MAX_YARA_BYTES, analyze_sample
+
+
+def _read_file(path: Path, limit: int = MAX_EVIDENCE_BYTES) -> bytes:
+    with path.open("rb") as stream:
+        return stream.read(limit + 1)
+
+
+def _dfir(options) -> int:
+    case = ()
+    question = options.question or "Informe forense"
+    def progress(message):
+        print(message, file=sys.stderr, flush=True)
+
+    for filename in options.pcap:
+        path = resolve_local_path(filename)
+        case = add_case_evidence(case, analyze_capture(
+            _read_file(path), path.name, stream_bytes=int(options.stream_mib * 1024 * 1024), progress=progress,
+        ))
+    if options.memory_dump:
+        plugins = tuple(options.memory_plugin or memory_plugins_for_question(question, options.mode) or DEFAULT_DUMP_PLUGINS)
+        case = add_case_evidence(case, analyze_memory_dump(
+            options.memory_dump, symbols=options.memory_symbols, plugins=plugins, timeout=options.memory_timeout,
+            progress=lambda plugin: progress(f"Volatility · windows.{plugin}"), tool_progress=progress,
+        ))
+    for spec in options.volatility:
+        plugin, separator, filename = spec.partition("=")
+        if not separator or not filename or plugin not in MEMORY_PLUGINS:
+            raise ForensicInputError("Usa --volatility PLUGIN=ARCHIVO.json con un plugin compatible.")
+        path = resolve_local_path(filename)
+        case = add_case_evidence(case, parse_volatility(_read_file(path), path.name, plugin))
+    if not options.sample and (options.yara or options.unpacked_sample or options.ghidra_export or
+                               options.ida_export or options.native_upx):
+        raise ForensicInputError("Las opciones de análisis de muestras requieren --sample.")
+    if path := options.sample:
+        rules = _read_file(resolve_local_path(options.yara), MAX_YARA_BYTES) if options.yara else None
+        exports = {tool: _read_file(resolve_local_path(export), MAX_REVERSE_EXPORT_BYTES)
+                   for tool, export in (("Ghidra", options.ghidra_export), ("IDA", options.ida_export)) if export}
+        copy = _read_file(resolve_local_path(options.unpacked_sample)) if options.unpacked_sample else None
+        path = resolve_local_path(path)
+        case = add_case_evidence(case, analyze_sample(
+            _read_file(path), path.name, rules_text=rules, unpacked_data=copy,
+            unpacked_filename=options.unpacked_sample.name if options.unpacked_sample else None, reverse_exports=exports,
+            native_upx=options.native_upx, progress=progress,
+        ))
+    if not case:
+        raise ForensicInputError("Aporta una captura, una exportación de memoria o una muestra.")
+    print(answer_case(case, question, mode=options.mode).text.rstrip())
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -21,11 +77,29 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--profile", choices=("lite", "full"))
     run.add_argument("--scenario", choices=tuple(SCENARIOS), default="SovereignSec AI")
     run.add_argument("--scope", help="Alcance de la auditoría.")
-    run.add_argument("--evidence-file", type=Path, help="Archivo de evidencia en UTF-8.")
+    run.add_argument("--evidence-file", type=Path, help="Captura PCAP/PCAPNG o archivo de evidencia.")
     run.add_argument("--kind", choices=tuple(EVIDENCE_LABELS), help="Formato del archivo de evidencia.")
+    dfir = commands.add_parser("dfir", help="Consulta un caso Blue Team o genera su informe forense.")
+    dfir.add_argument("--pcap", action="append", type=Path, default=[])
+    dfir.add_argument("--volatility", action="append", default=[], metavar="PLUGIN=ARCHIVO.json")
+    dfir.add_argument("--memory-dump", type=Path)
+    dfir.add_argument("--memory-symbols", type=Path, help="Directorio confiable de símbolos locales de Volatility.")
+    dfir.add_argument("--memory-plugin", action="append", choices=MEMORY_PLUGINS)
+    dfir.add_argument("--memory-timeout", type=int, help="Segundos por plugin (30–900).")
+    dfir.add_argument("--stream-mib", type=float, choices=(0.5, 1, 2, 4), default=2)
+    dfir.add_argument("--sample", type=Path)
+    dfir.add_argument("--unpacked-sample", type=Path, help="Copia descomprimida aportada para la muestra.")
+    dfir.add_argument("--ghidra-export", type=Path, help="Exportación JSON normalizada de Ghidra.")
+    dfir.add_argument("--ida-export", type=Path, help="Exportación JSON normalizada de IDA.")
+    dfir.add_argument("--native-upx", action="store_true", help="Prueba UPX local o en Kali para una muestra de confianza.")
+    dfir.add_argument("--yara", type=Path)
+    dfir.add_argument("--question")
+    dfir.add_argument("--mode", choices=("auto", "field", "report"), default="auto")
     options = parser.parse_args(argv)
 
     try:
+        if options.command == "dfir":
+            return _dfir(options)
         profile = load_profile(getattr(options, "profile", None))
         if options.command != "run":
             runtime = create_runtime(profile)
@@ -44,14 +118,24 @@ def main(argv: list[str] | None = None) -> int:
         evidence = scenario.evidence
         if options.evidence_file is not None:
             path = options.evidence_file
-            kind = options.kind or "notes"
-            evidence = Evidence(path.read_text(encoding="utf-8-sig"), kind, path.name)
+            suffix = path.suffix.lower()
+            kind = "logs" if suffix in CAPTURE_SUFFIXES else options.kind or (
+                "logs" if suffix in LOG_SUFFIXES else "notes"
+            )
+            if kind == "logs":
+                content = read_network_evidence(_read_file(path), path.name)
+            else:
+                content = path.read_text(encoding="utf-8-sig")
+            evidence = Evidence(content, kind, path.name)
         elif options.kind is not None:
             parser.error("--kind requiere --evidence-file.")
 
         state = run_workflow(options.scope or scenario.target_scope, evidence, profile=profile.name)
         print(state["artifacts"]["final_report_md"], end="")
         return 0
+    except ForensicInputError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     except (OSError, ValueError, RuntimeError):
         print("No se pudo completar la operación. Revisa el perfil, la evidencia y la memoria local.", file=sys.stderr)
         return 1

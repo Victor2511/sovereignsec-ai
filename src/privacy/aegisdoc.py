@@ -25,6 +25,7 @@ _PATTERNS = {
         r"""(?:access[-_ ]?|refresh[-_ ]?|auth[-_ ]?)token|client[-_ ]?secret|password|passwd)"""
         r"""["']?\s*[:=]\s*(?:\x22[^\x22\r\n]*\x22|'[^'\r\n]*'|[^\s,;}\]]+)"""
         r"""|\bbearer[ \t]+[A-Za-z0-9._~+/\-=]+"""
+        r"""|\b(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?basic[ \t]+[A-Za-z0-9+/=]+"""
         r"""|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"""
         r"""|\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|"""
         r"""sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b"""
@@ -94,11 +95,15 @@ class AegisDoc:
         if self._replacements.keys() != _PATTERNS.keys():
             raise ValueError("Faltan reglas de redacción obligatorias.")
 
-    def sanitize(self, text: str, *, sensitivity: Sensitivity = "internal") -> RedactionResult:
+    def sanitize(
+        self, text: str, *, sensitivity: Sensitivity = "internal", preserve_network_addresses: bool = False,
+    ) -> RedactionResult:
         if sensitivity not in ("public", "internal", "confidential", "forensic"):
             raise ValueError("Clasificación de sensibilidad desconocida.")
         matches: list[tuple[int, int, str]] = []
         for name, pattern in _PATTERNS.items():
+            if name == "ipv4_private" and preserve_network_addresses:
+                continue
             for match in pattern.finditer(text):
                 if name == "ipv4_private":
                     try:
@@ -109,7 +114,7 @@ class AegisDoc:
                         continue
                 matches.append((match.start(), match.end(), name))
 
-        for match in _IPV6_CANDIDATE.finditer(text):
+        for match in (() if preserve_network_addresses else _IPV6_CANDIDATE.finditer(text)):
             candidate = match.group().rstrip(".")
             if ":" in candidate and _is_internal_ipv6(candidate):
                 matches.append((match.start(), match.start() + len(candidate), "ipv6_internal"))

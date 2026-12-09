@@ -14,6 +14,8 @@ if not __package__:
 from src.graph.scenarios import SCENARIOS
 from src.graph.workflow import EVIDENCE_LABELS, Evidence, run_workflow
 from src.state.security_state import SecurityState
+from src.tools.pcap_ingestor import ForensicInputError, LOG_SUFFIXES, MAX_EVIDENCE_BYTES, read_network_evidence
+from src.ui.dfir import show_dfir_case
 
 _SEVERITY = {
     "critical": "Crítica", "high": "Alta", "medium": "Media", "low": "Baja", "info": "Informativa",
@@ -111,6 +113,39 @@ def _show_result(state: SecurityState) -> None:
         _show_artifacts(state)
 
 
+def _show_audit(profile) -> None:
+    if "scope" not in st.session_state:
+        _load_scenario()
+    kind = st.selectbox("Tipo de evidencia", EVIDENCE_LABELS, format_func=EVIDENCE_LABELS.__getitem__, key="kind")
+    with st.form("audit"):
+        scope = st.text_input("Alcance", key="scope")
+        filename = st.text_input("Nombre del archivo IaC", key="filename") if kind == "iac" else "manifest.yaml"
+        upload = st.file_uploader(
+            "Captura o registro local (hasta 25 MiB)",
+            type=sorted(suffix[1:] for suffix in LOG_SUFFIXES),
+        ) if kind == "logs" else None
+        context = st.text_area("Contexto o evidencia", height=245, key="context")
+        submitted = st.form_submit_button("Ejecutar auditoría", type="primary")
+    if submitted:
+        if not scope.strip() or (upload is None and not context.strip()) or not filename.strip():
+            st.error("Completa el alcance, la evidencia y, para IaC, el nombre del archivo.")
+        else:
+            with st.spinner("Analizando la evidencia…"):
+                try:
+                    if upload is not None:
+                        filename = upload.name
+                        context = read_network_evidence(upload.read(MAX_EVIDENCE_BYTES + 1), filename)
+                    state = run_workflow(scope, Evidence(context, kind, filename), profile=profile)
+                except ForensicInputError as error:
+                    st.error(str(error))
+                except (ValueError, RuntimeError, OSError):
+                    st.error("No se pudo completar la auditoría. Revisa la evidencia y la memoria local.")
+                else:
+                    st.session_state["last_result"] = state
+    if "last_result" in st.session_state:
+        _show_result(st.session_state["last_result"])
+
+
 def main() -> None:
     st.set_page_config(page_title="SovereignSec AI v2.0", layout="wide")
     st.title("SovereignSec AI")
@@ -120,27 +155,11 @@ def main() -> None:
         profile = st.radio("Perfil", ("lite", "full"), horizontal=True)
         st.caption("Secuencial, un agente a la vez." if profile == "lite" else "Ejecución en paralelo con límite del perfil.")
         st.selectbox("Escenario de ejemplo", tuple(SCENARIOS), key="scenario", on_change=_load_scenario)
-    if "scope" not in st.session_state:
-        _load_scenario()
-    kind = st.selectbox("Tipo de evidencia", EVIDENCE_LABELS, format_func=EVIDENCE_LABELS.__getitem__, key="kind")
-    with st.form("audit"):
-        scope = st.text_input("Alcance", key="scope")
-        filename = st.text_input("Nombre del archivo IaC", key="filename") if kind == "iac" else "manifest.yaml"
-        context = st.text_area("Contexto o evidencia", height=245, key="context")
-        submitted = st.form_submit_button("Ejecutar auditoría", type="primary")
-    if submitted:
-        if not scope.strip() or not context.strip() or not filename.strip():
-            st.error("Completa el alcance, la evidencia y, para IaC, el nombre del archivo.")
-        else:
-            with st.spinner("Analizando la evidencia…"):
-                try:
-                    state = run_workflow(scope, Evidence(context, kind, filename), profile=profile)
-                except (ValueError, RuntimeError, OSError):
-                    st.error("No se pudo completar la auditoría. Revisa la evidencia y la memoria local.")
-                else:
-                    st.session_state["last_result"] = state
-    if "last_result" in st.session_state:
-        _show_result(st.session_state["last_result"])
+    audit, dfir = st.tabs(("Auditoría", "Caso Blue Team"))
+    with audit:
+        _show_audit(profile)
+    with dfir:
+        show_dfir_case(profile)
 
 
 if __name__ == "__main__":

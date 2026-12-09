@@ -6,10 +6,10 @@ import yaml
 
 from src.agents._common import AgentRuntime
 from src.state.security_state import SecurityState
-from src.tools.network_forensics import AUTH_FAILURE_THRESHOLD, analyze_network_logs
+from src.tools.network_forensics import AUTH_FAILURE_THRESHOLD, EGRESS_BYTES_THRESHOLD, analyze_network_logs
 
 
-def _sigma_rules() -> str:
+def _sigma_rules(finding_ids: set[str]) -> str:
     base = {
         "title": "Fallo de autenticación en eventos normalizados",
         "name": "sovereignsec_auth_failure",
@@ -30,7 +30,27 @@ def _sigma_rules() -> str:
         },
         "level": "medium",
     }
-    return yaml.safe_dump_all((base, correlation), allow_unicode=True, sort_keys=False)
+    rules = [base, correlation] if "soc-auth-failures" in finding_ids else []
+    if "soc-port-scan" in finding_ids:
+        rules.append({
+            "title": "Posible barrido en eventos forenses normalizados",
+            "status": "experimental",
+            "logsource": {"category": "network_connection"},
+            "detection": {"selection": {"event": "port_scan"}, "condition": "selection"},
+            "level": "medium",
+        })
+    if "soc-high-egress" in finding_ids:
+        rules.append({
+            "title": "Egreso elevado en eventos forenses normalizados",
+            "status": "experimental",
+            "logsource": {"category": "network_connection"},
+            "detection": {
+                "selection": {"event": "flow", "bytes_out|gte": EGRESS_BYTES_THRESHOLD},
+                "condition": "selection",
+            },
+            "level": "high",
+        })
+    return yaml.safe_dump_all(rules, allow_unicode=True, sort_keys=False)
 
 
 def _yara_rule(domains: tuple[str, ...]) -> str:
@@ -39,6 +59,15 @@ def _yara_rule(domains: tuple[str, ...]) -> str:
         for index, domain in enumerate(domains, start=1)
     )
     return f"rule SovereignSec_Observed_Domains {{\n    strings:\n{strings}\n    condition:\n        any of them\n}}\n"
+
+
+def build_detection_artifacts(finding_ids: set[str], domains: tuple[str, ...]) -> dict[str, str]:
+    artifacts = {}
+    if finding_ids & {"soc-auth-failures", "soc-port-scan", "soc-high-egress"}:
+        artifacts["blue_team_sigma_yml"] = _sigma_rules(finding_ids)
+    if domains:
+        artifacts["blue_team_yara"] = _yara_rule(domains)
+    return artifacts
 
 
 def run_blue_team(
@@ -50,12 +79,15 @@ def run_blue_team(
     updated = runtime.complete(
         state, agent="blue_team", query="NIST CSF 2.0 monitoreo de redes autenticación y respuesta a incidentes",
         findings=result.findings, sensitivity="forensic",
+        analyst_guidance=(
+            "Da primero la conclusión verificable. Distingue hechos, inferencias y datos que faltan. "
+            "Una solicitud o coincidencia temporal no prueba transferencia, ejecución, causalidad ni autoría. "
+            "Usa solo la evidencia suministrada, aparta el tráfico de sistema y propone verificaciones defensivas específicas."
+        ),
     )
     artifacts = updated["artifacts"]
     artifacts.pop("blue_team_sigma_yml", None)
     artifacts.pop("blue_team_yara", None)
-    if any(finding["id"] == "soc-auth-failures" for finding in result.findings):
-        artifacts["blue_team_sigma_yml"] = _sigma_rules()
-    if result.suspicious_domains:
-        artifacts["blue_team_yara"] = _yara_rule(result.suspicious_domains)
+    finding_ids = {finding["id"] for finding in result.findings}
+    artifacts.update(build_detection_artifacts(finding_ids, result.suspicious_domains))
     return updated

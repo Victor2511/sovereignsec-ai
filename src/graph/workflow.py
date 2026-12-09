@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Literal, NotRequired, cast
+from pathlib import PureWindowsPath
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
@@ -21,6 +22,7 @@ from src.privacy.aegisdoc import AegisDoc
 from src.runtime.llm_client import LLMClient
 from src.runtime.profile_manager import RuntimeProfile, load_profile
 from src.state.security_state import ProfileType, SecurityState
+from src.tools.pcap_ingestor import CAPTURE_SUFFIXES
 
 EvidenceKind = Literal["notes", "http", "logs", "iac"]
 EVIDENCE_LABELS: dict[EvidenceKind, str] = {
@@ -125,7 +127,8 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
         if state["profile"] != runtime.profile.name:
             raise ValueError("El perfil del estado debe coincidir con el perfil del flujo.")
         scope = runtime.aegisdoc.sanitize(state["target_scope"], sensitivity="public")
-        context = runtime.aegisdoc.sanitize(evidence.text, sensitivity="public")
+        capture = evidence.kind == "logs" and PureWindowsPath(evidence.filename).suffix.lower() in CAPTURE_SUFFIXES
+        context = runtime.aegisdoc.sanitize(evidence.text, sensitivity="forensic" if capture else "public")
         runtime.store.seed_baseline_controls()
         controls = runtime.store.query_controls(_BASELINE_QUERIES[evidence.kind])[:runtime.profile.rag_top_k]
         return {
@@ -137,6 +140,7 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
                 *state["redaction_log"],
                 *(f"Alcance · {entry}" for entry in scope.redaction_log),
                 *(f"Evidencia · {entry}" for entry in context.redaction_log),
+                *(["Evidencia · resumen forense saneado durante la ingesta"] if capture else []),
             ],
             "retrieved_controls": [runtime.aegisdoc.sanitize(control).sanitized_context for control in controls],
         }

@@ -164,8 +164,9 @@ def test_agents_use_profile_and_publish_only_sanitized_results(profile_name, age
     elif agent == "blue":
         state = _state(profile_name, "")
         updated = run_blue_team(state, runtime, logs=NETWORK_SAMPLE)
-        base, correlation = yaml.safe_load_all(updated["artifacts"]["blue_team_sigma_yml"])
+        base, correlation, *rules = yaml.safe_load_all(updated["artifacts"]["blue_team_sigma_yml"])
         assert correlation["correlation"]["rules"] == [base["name"]]
+        assert any(rule["detection"]["selection"].get("event") == "flow" for rule in rules)
         assert "untrusted.example.test" in updated["artifacts"]["blue_team_yara"]
     elif agent == "cloud":
         state = _state(profile_name, "")

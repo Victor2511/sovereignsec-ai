@@ -1,0 +1,260 @@
+"""Inspección estática de muestras en memoria y evaluación YARA local."""
+
+import hashlib
+import re
+import subprocess
+from ipaddress import ip_address
+from pathlib import PureWindowsPath
+from urllib.parse import urlsplit
+
+try:
+    import pefile
+except ImportError:
+    pefile = None
+try:
+    import yara
+except ImportError:
+    yara = None
+
+from src.privacy.aegisdoc import AegisDoc
+from src.tools.dfir_evidence import CaseEvidence, EvidenceBuilder
+from src.tools.dfir_native import KALI_BACKEND, LOCAL_BACKEND, native_strings, yara_wsl
+from src.tools.pcap_ingestor import ForensicInputError, MAX_EVIDENCE_BYTES
+from src.tools.reverse_exports import parse_reverse_export
+from src.tools.upx_isolation import unpack_upx
+
+_STRINGS = re.compile(rb"[\x20-\x7e]{5,4096}")
+_WIDE = re.compile(rb"(?:[\x20-\x7e]\x00){5,4096}")
+_DOMAIN = re.compile(r"(?<![\w@.-])(?:[a-z0-9-]{1,63}\.)+(?:com|org|net|io|ru|biz|xyz|top|onion|info|test)(?![\w.-])", re.I)
+_IP = re.compile(r"(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![\w.])")
+_PATH = re.compile(
+    r"""(?:[a-zA-Z]:\\|\\\\)[^"\r\n<>|]{3,260}\.(?:exe|dll|ps1|bat|cmd|sys|aspx|php|"""
+    r"""js|vbs|msi|scr|dat|log|txt|ini|cfg|json|xml|tmp|zip)(?![\w.])""", re.I,
+)
+_MUTEX = re.compile(r"\b(?:Global|Local)\\[a-zA-Z0-9_.-]{3,100}")
+_URL = re.compile(r"""https?://[^\s<>"']{1,500}""", re.I)
+_TOOLS = re.compile(r"\b(?:powershell|cmd|wscript|cscript|rundll32|regsvr32|mshta)\.exe\b", re.I)
+_REGISTRY = re.compile(
+    r"\b(?:HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER|HKEY_USERS|HKLM|HKCU|HKU)\\(?:[a-z0-9_ .{}-]{1,70}\\)*[a-z0-9_ .{}-]{1,70}",
+    re.I,
+)
+_COMMAND_FLAGS = re.compile(r"(?i)\b(?:powershell|cmd|wscript|cscript|rundll32|regsvr32|mshta)\.exe[ \t]+(-[a-z]{1,24}|/[a-z]{1,12})(?=\s|$)")
+_RUNTIME_MARKER = re.compile(
+    r"(?<![\w.])(?:AUTOIT\.ERROR|AUTOITWINGETTITLE|AU3!EA0[56]|PyInstaller|"
+    r"UPX[012]|MPRESS[12])(?![\w.])", re.I,
+)
+MAX_YARA_BYTES = 128 * 1024
+
+
+def _inspect_pe(data: bytes, evidence: EvidenceBuilder, origin: str = "Muestra original") -> bool:
+    if pefile is None:
+        evidence.limitations.append("pefile no está instalado. Se conservan hashes y cadenas filtradas.")
+        return False
+    try:
+        pe = pefile.PE(data=data, fast_load=True)
+    except pefile.PEFormatError:
+        evidence.limitations.append("La muestra no pudo interpretarse como PE; se calcularon hashes y cadenas filtradas.")
+        return False
+    try:
+        def add(kind, value, ref, **kwargs):
+            evidence.add(kind, value, f"{origin} · pefile · {LOCAL_BACKEND} · {ref}", **kwargs)
+
+        add("file_type", "PE", "cabecera DOS/PE")
+        add("pe_machine", hex(pe.FILE_HEADER.Machine), "PE FileHeader")
+        add("pe_image_base", hex(pe.OPTIONAL_HEADER.ImageBase), "PE OptionalHeader")
+        add("pe_entry_point", hex(pe.OPTIONAL_HEADER.AddressOfEntryPoint), "PE OptionalHeader, RVA")
+        entry = pe.get_section_by_rva(pe.OPTIONAL_HEADER.AddressOfEntryPoint)
+        if entry is not None:
+            add("pe_entry_section", entry.Name.rstrip(b"\0").decode("ascii", "replace"), "PE sección del entry point")
+        marker = data.find(b"UPX!", 0, min(len(data), 65536))
+        if marker >= 0:
+            add("packer_marker", "UPX!", f"firma literal en offset {marker:#x}")
+        upx_sections = []
+        dense = []
+        for index, section in enumerate(pe.sections[:96], 1):
+            name = section.Name.rstrip(b"\0").decode("ascii", "replace")
+            ref = f"PE sección {index}, offset {section.PointerToRawData:#x}"
+            entropy = section.get_entropy()
+            add("pe_section", f"{name}, entropía {entropy:.3f}, RVA {section.VirtualAddress:#x}", ref)
+            if section.SizeOfRawData >= 512 and entropy >= 7.2:
+                dense.append(name)
+                add("packing_entropy", f"{name}: {entropy:.3f} bits/byte", ref)
+            if name in {"UPX0", "UPX1", "UPX2"}:
+                upx_sections.append(name)
+                add("packer", "UPX", ref, certainty="inferred")
+            if name in {"MPRESS1", "MPRESS2", ".MPRESS1", ".MPRESS2"}:
+                add("packer", "MPRESS", ref, certainty="inferred")
+        if marker >= 0 and not upx_sections:
+            add("packer", "UPX", f"firma literal en offset {marker:#x}; sin secciones UPX reconocibles",
+                         certainty="inferred")
+        if upx_sections:
+            add("packing_scope",
+                         "El punto de entrada y las importaciones del PE empaquetado pueden corresponder al stub. "
+                         "Las cadenas visibles pertenecen a los bytes almacenados; la compresión puede ocultar las del programa interno.",
+                         "Estructura PE y secciones UPX")
+        elif dense:
+            add("packing_scope", "La entropía alta es compatible con compresión o cifrado. Por sí sola no identifica un empaquetador.",
+                         "Entropía de secciones PE", certainty="inferred")
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
+        imported = set()
+        for library in getattr(pe, "DIRECTORY_ENTRY_IMPORT", [])[:100]:
+            dll = library.dll.decode("ascii", errors="replace")
+            add("pe_import", dll, "PE tabla de importaciones")
+            for symbol in library.imports[:256]:
+                name = symbol.name.decode("ascii", errors="replace") if symbol.name else f"ordinal {symbol.ordinal}"
+                add("pe_import", f"{dll}!{name}", "PE tabla de importaciones")
+                imported.add(name)
+        for description, names in (
+            ("Asignación y cambio de protección de memoria", {"VirtualAlloc", "VirtualProtect"}),
+            ("Resolución dinámica de funciones", {"LoadLibraryA", "GetProcAddress"}),
+            ("Creación de procesos", {"CreateProcessA", "CreateProcessW", "ShellExecuteW"}),
+            ("Acceso HTTP desde WinHTTP", {"WinHttpOpen", "WinHttpConnect"}),
+            ("Acceso a recursos de red de Windows", {"WNetUseConnectionW", "WNetAddConnection2W"}),
+            ("Envío de solicitudes ICMP Echo", {"IcmpSendEcho", "IcmpSendEcho2"}),
+            ("Manipulación de memoria de otro proceso", {"VirtualAllocEx", "WriteProcessMemory"}),
+        ):
+            found = imported & names
+            if found:
+                add("sample_capability", description, "Imports PE: " + ", ".join(sorted(found)),
+                             certainty="inferred")
+        return bool(upx_sections and marker >= 0)
+    finally:
+        pe.close()
+
+
+def _filter_string(value: str, offset: int, encoding: str, evidence: EvidenceBuilder, origin: str, *, extractor_source: str) -> None:
+    for kind, extractor in (("domain", _DOMAIN), ("sample_path", _PATH), ("mutex", _MUTEX),
+                            ("sample_ip", _IP), ("tool_string", _TOOLS), ("sample_url", _URL),
+                            ("registry_path", _REGISTRY), ("command_flag", _COMMAND_FLAGS),
+                            ("runtime_marker", _RUNTIME_MARKER)):
+        for item in extractor.finditer(value):
+            token = item[0]
+            if kind == "sample_ip":
+                try:
+                    ip_address(token)
+                except ValueError:
+                    continue
+            if kind == "sample_url":
+                try:
+                    url = urlsplit(token)
+                    if not url.hostname or url.username is not None:
+                        continue
+                    token = f"{url.scheme}://{url.netloc}{url.path}"
+                except ValueError:
+                    continue
+            position = offset + item.start() * (2 if encoding == "utf-16-le" else 1)
+            evidence.add(kind, token.strip(), f"{origin} · {extractor_source} · cadena {encoding} en offset {position:#x}")
+
+
+def _inspect_strings(data: bytes, evidence: EvidenceBuilder, origin: str = "Muestra original", *, progress=None) -> None:
+    try:
+        extracted = native_strings(data, progress=progress)
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+        extracted = None
+    native_ascii = False
+    if extracted is not None:
+        source = f"strings · {extracted.backend}"
+        for line in extracted.lines[:15000]:
+            if match := re.fullmatch(r"\s*([0-9a-fA-F]+)\s+(.{5,4096})", line):
+                native_ascii = True
+                _filter_string(match[2], int(match[1], 16), "ascii", evidence, origin, extractor_source=source)
+        if native_ascii:
+            evidence.limitations.append(f"Se usó {source} para extraer cadenas ASCII con offsets.")
+    for pattern, encoding in ((_STRINGS, "ascii"), (_WIDE, "utf-16-le")):
+        if encoding == "ascii" and native_ascii:
+            continue
+        for index, match in enumerate(pattern.finditer(data)):
+            if index >= 15000:
+                evidence.limitations.append("Se alcanzó el límite de cadenas examinadas por codificación.")
+                break
+            _filter_string(match[0].decode(encoding), match.start(), encoding, evidence, origin,
+                           extractor_source=f"Extractor Python · {LOCAL_BACKEND}")
+
+
+def _run_yara(data: bytes, rules_text: bytes, evidence: EvidenceBuilder, origin: str = "Muestra original", *, progress=None) -> None:
+    if not rules_text or len(rules_text) > MAX_YARA_BYTES:
+        raise ForensicInputError("Las reglas YARA están vacías o superan 128 KiB.")
+    backend = KALI_BACKEND if yara is None else LOCAL_BACKEND
+    if yara is None:
+        try:
+            matches = yara_wsl(data, rules_text, progress=progress)
+        except ValueError:
+            raise ForensicInputError("No se pudieron evaluar las reglas YARA en Kali.") from None
+        if matches is None:
+            evidence.limitations.append("YARA no está disponible. Las reglas adjuntas quedaron sin evaluar.")
+            return
+    else:
+        try:
+            rules = yara.compile(source=rules_text.decode("utf-8-sig"), includes=False)
+            matches = [(match.rule, match.meta.get("family")) for match in rules.match(data=data, timeout=5)]
+        except yara.TimeoutError:
+            evidence.limitations.append("YARA agotó su límite de 5 segundos sin un resultado concluido.")
+            return
+        except (UnicodeError, yara.Error):
+            raise ForensicInputError("No se pudieron evaluar las reglas YARA locales.") from None
+    evidence.add("yara_scan", len(matches), f"{origin} · YARA (yara-python) · {backend} · coincidencias registradas")
+    for name, family in matches:
+        reference = f"{origin} · YARA (yara-python) · {backend} · regla {name}"
+        evidence.add("yara_match", name, reference)
+        if family:
+            evidence.add("malware_family", family, reference, certainty="inferred")
+
+
+def analyze_sample(
+    data: bytes, filename: str, *, rules_text: bytes | None = None, aegisdoc: AegisDoc | None = None,
+    unpacked_data: bytes | None = None, unpacked_filename: str | None = None,
+    reverse_exports: dict[str, bytes] | None = None,
+    native_upx: bool = False, progress=None,
+) -> CaseEvidence:
+    evidence = EvidenceBuilder("sample", filename, data, aegisdoc)
+    for algorithm in ("md5", "sha1", "sha256"):
+        evidence.add(algorithm, hashlib.new(algorithm, data, usedforsecurity=False).hexdigest(), "archivo completo")
+    upx = False
+    if data.startswith(b"MZ"):
+        upx = _inspect_pe(data, evidence)
+    else:
+        evidence.limitations.append("La muestra no tiene cabecera PE; se calcularon hashes y cadenas filtradas.")
+    _inspect_strings(data, evidence, progress=progress)
+    if rules_text is not None:
+        _run_yara(data, rules_text, evidence, progress=progress)
+    else:
+        evidence.limitations.append("No se aportaron reglas YARA locales para atribución o clasificación.")
+    original_digest = hashlib.sha256(data).hexdigest()
+    sample_sizes = {original_digest: len(data)}
+    provenance = "Copia aportada por el analista; relación declarada"
+    if unpacked_data is not None:
+        if not unpacked_data or len(unpacked_data) > MAX_EVIDENCE_BYTES or unpacked_data == data:
+            raise ForensicInputError("La copia aportada debe ser distinta de la muestra y tener entre 1 byte y 25 MiB.")
+    elif upx and native_upx:
+        unpacked_data, provenance = unpack_upx(data, **({"progress": progress} if progress else {}))
+        if unpacked_data is None:
+            evidence.limitations.append(provenance)
+    if unpacked_data and unpacked_data != data:
+        digest = hashlib.sha256(unpacked_data).hexdigest()
+        origin = f"Copia descomprimida SHA-256 {digest}"
+        sample_sizes[digest] = len(unpacked_data)
+        evidence.add("unpacked_sha256", digest, provenance)
+        if unpacked_filename:
+            evidence.add("unpacked_name", PureWindowsPath(unpacked_filename).name, f"{origin} · nombre aportado")
+        if unpacked_data.startswith(b"MZ"):
+            _inspect_pe(unpacked_data, evidence, origin)
+        _inspect_strings(unpacked_data, evidence, origin, progress=progress)
+        if rules_text is not None:
+            _run_yara(unpacked_data, rules_text, evidence, origin, progress=progress)
+    for tool, export in (reverse_exports or {}).items():
+        digest, observations, strings = parse_reverse_export(export, tool, sample_sizes)
+        scope = "Muestra original" if digest == original_digest else f"Copia descomprimida SHA-256 {digest}"
+        origin = f"{scope} · exportación {tool} para SHA-256 {digest}"
+        evidence.add("reverse_export", tool, origin)
+        for kind, value, reference in observations:
+            evidence.add(kind, value, f"{origin} · {reference}")
+        # Validar el offset y la codificación contra el archivo al que se refiere.
+        binary = data if digest == original_digest else unpacked_data
+        for offset, value in strings:
+            for encoding in ("ascii", "utf-16-le"):
+                if binary.startswith(value.encode(encoding), offset):
+                    _filter_string(value, offset, encoding, evidence, origin,
+                                   extractor_source=f"Exportación {tool} cotejada con el archivo · {LOCAL_BACKEND}")
+                    break
+    evidence.limitations.append("Las cadenas e importaciones describen artefactos y capacidades potenciales, no su ejecución.")
+    return evidence.finish()
