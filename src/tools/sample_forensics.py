@@ -3,6 +3,7 @@
 import hashlib
 import re
 import subprocess
+from datetime import datetime, timezone
 from ipaddress import ip_address
 from pathlib import PureWindowsPath
 from urllib.parse import urlsplit
@@ -33,7 +34,7 @@ _PATH = re.compile(
 )
 _MUTEX = re.compile(r"\b(?:Global|Local)\\[a-zA-Z0-9_.-]{3,100}")
 _URL = re.compile(r"""https?://[^\s<>"']{1,500}""", re.I)
-_TOOLS = re.compile(r"\b(?:powershell|cmd|wscript|cscript|rundll32|regsvr32|mshta)\.exe\b", re.I)
+_TOOLS = re.compile(r"\b(?:powershell|cmd|wscript|cscript|rundll32|regsvr32|mshta|certutil|bitsadmin|msiexec|installutil|msbuild)\.exe\b", re.I)
 _REGISTRY = re.compile(
     r"\b(?:HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER|HKEY_USERS|HKLM|HKCU|HKU)\\(?:[a-z0-9_ .{}-]{1,70}\\)*[a-z0-9_ .{}-]{1,70}",
     re.I,
@@ -61,6 +62,9 @@ def _inspect_pe(data: bytes, evidence: EvidenceBuilder, origin: str = "Muestra o
 
         add("file_type", "PE", "cabecera DOS/PE")
         add("pe_machine", hex(pe.FILE_HEADER.Machine), "PE FileHeader")
+        stamp = pe.FILE_HEADER.TimeDateStamp
+        if stamp not in {0, 0xFFFFFFFF}:
+            add("pe_timestamp", datetime.fromtimestamp(stamp, tz=timezone.utc).isoformat(), "PE FileHeader.TimeDateStamp")
         add("pe_image_base", hex(pe.OPTIONAL_HEADER.ImageBase), "PE OptionalHeader")
         add("pe_entry_point", hex(pe.OPTIONAL_HEADER.AddressOfEntryPoint), "PE OptionalHeader, RVA")
         entry = pe.get_section_by_rva(pe.OPTIONAL_HEADER.AddressOfEntryPoint)

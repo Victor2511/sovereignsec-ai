@@ -25,7 +25,7 @@ def test_explicit_profile_and_model_override():
 
     assert profile.name == "full"
     assert profile.default_ollama_model == "local:7b"
-    assert load_profile(environ={}).name == "lite"
+    assert load_profile(environ={}).name == "full"
 
 
 def test_rejects_unknown_profile():

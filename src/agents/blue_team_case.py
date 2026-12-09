@@ -5,6 +5,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, replace
 from html import escape
+from ipaddress import ip_address
 from pathlib import PureWindowsPath
 from typing import Literal
 
@@ -14,6 +15,7 @@ from src.agents.blue_team_agent import build_detection_artifacts
 from src.runtime.llm_client import ExternalInferenceBlocked, InferenceError, LLMClient
 from src.tools.dfir_evidence import MAX_CASE_BYTES, MAX_CASE_FILES, CaseEvidence
 from src.tools.dfir_native import tool_inventory
+from src.tools.memory_forensics import DEFAULT_DUMP_PLUGINS, memory_diagnostics
 from src.tools.network_forensics import is_suspicious_domain, normalize_domain
 from src.tools.pcap_ingestor import ForensicInputError
 
@@ -22,6 +24,7 @@ _LABELS = {"network": "Red", "memory": "Memoria", "sample": "Muestra"}
 _RULES = (
     (r"\b(?:reverse shell|shell inversa|shell)\b", "reverse_port", "Falta vincular un socket con el proceso y una shell."),
     (r"\b(?:c2|c&c|comando y control|command.and.control)\b", "c2", "Falta vincular el dominio con una sesión y un proceso o muestra."),
+    (r"\b(?:modules|modulos? (?:del kernel|del nucleo))\b", "module_path", "Importa windows.modules."),
     (r"\b(?:kernel|nucleo)\b", "kernel_base", "Importa windows.info con Kernel Base."),
     (r"\b(?:unc|tree connect|recurso compartido)\b", "unc_path", "Falta una solicitud SMB2 Tree Connect legible."),
     (r"\b(?:user.agent|cabeceras?|headers?|herramienta http|which tool)\b", "http_headers", "Falta una cabecera HTTP legible."),
@@ -30,19 +33,21 @@ _RULES = (
     (r"\b(?:reconocimiento|reconnaissance|recon|escaneo|barrido)\b", "scan_source", "Faltan intentos a múltiples puertos en la captura."),
     (r"\b(?:packer|empaquetador|ofuscacion|upx|mpress)\b", "packer", "Falta un PE con indicios de empaquetado."),
     (r"\b(?:familia|family|atribucion)\b", "malware_family", "Falta una regla YARA local con metadato family que coincida."),
-    (r"\b(?:persistencia|persistence|on.disk path|ruta.*disco|binary path|servicio|service path)\b", "disk_path",
+    (r"\b(?:filescan|archivos? .*\b(?:memoria|volcado|memdump))\b", "disk_path",
+     "Importa windows.filescan para consultar nombres de archivo recuperables."),
+    (r"\b(?:persistencia|persistence|on.disk path|ruta.*disco|binary path|servicios?|service path)\b", "disk_path",
      "Importa windows.svcscan o windows.pstree con la ruta y corrobora el mecanismo de arranque."),
-    (r"\b(?:comando|cmdline|command.line|argumentos)\b", "command_line", "Importa windows.cmdline para el PID."),
+    (r"\b(?:comandos?|cmdline|command.line|argumentos)\b", "command_line", "Importa windows.cmdline para el PID."),
     (r"\b(?:sha256|sha-256)\b", "sha256", "Importa el archivo cuya huella quieres calcular."),
     (r"\b(?:sha1|sha-1)\b", "sha1", "Importa la muestra para calcular SHA-1."),
     (r"\bmd5\b", "md5", "Importa la muestra para calcular MD5."),
     (r"\b(?:yara|firma)\b", "yara_match", "Importa la muestra junto con reglas YARA locales."),
     (r"\bmutex\b", "mutex", "Importa la muestra y comprueba sus cadenas."),
     (r"\b(?:inyeccion|malfind|region)\b", "memory_region", "Importa windows.malfind para el PID."),
-    (r"\b(?:dll|modulo)\b", "module_path", "Importa windows.dlllist o windows.modules."),
+    (r"\b(?:dlls?|dlllist|modulos?|modules)\b", "module_path", "Importa windows.dlllist o windows.modules."),
     (r"\b(?:ppid|proceso padre|padre|spawning)\b", "ppid", "Importa windows.pslist o windows.pstree."),
-    (r"\b(?:puertos?|ports?)\b", "ports", "Falta un encabezado de transporte o una exportación de windows.netscan."),
-    (r"\b(?:procesos?|process(?:es)?|pid)\b", "processes", "Importa windows.pslist, windows.pstree o windows.netscan."),
+    (r"\b(?:puertos?|ports?|sockets?|conexiones?|netscan)\b", "ports", "Falta un encabezado de transporte o una exportación de windows.netscan."),
+    (r"\b(?:procesos?|process(?:es)?|pid|pslist|pstree)\b", "processes", "Importa windows.pslist, windows.pstree o windows.netscan."),
     (r"\b(?:fqdn|dominios?|dns|sni)\b", "domains", "Falta DNS, SNI, Host de HTTP o una cadena de la muestra."),
     (r"\b(?:ip|direccion)\b", "ips", "Falta la captura de red o una exportación de windows.netscan."),
     (r"\b(?:uri|url|ruta http)\b", "http_path", "Falta una solicitud HTTP legible."),
@@ -60,7 +65,7 @@ _REPORT = re.compile(r"\b(?:informe(?: forense)?|reporte completo|analisis detal
 _CLOCK = {"flow", "process", "network_process", "domain", "http_method", "unc_path", "http_filename",
           "memory_region", "shell_banner", "reverse_port", "callback_port"}
 _PRIVATE = re.compile(r"\[REDACTED_[A-Z_]+\]")
-_FILE = re.compile(r"(?<![\w.-])([\w.-]+\.(?:pcapng?|mem|exe|dll|bin|json|apx|aspx|ashx|php|jsp))(?![\w.-])", re.I)
+_FILE = re.compile(r"(?<![\w.-])([\w.-]+\.(?:pcapng?|mem|exe|dll|bin|json|apx|aspx|ashx|php|jsp|ps1|vbs|vbe|js|jse|hta|bat|cmd|wsf|msi))(?![\w.-])", re.I)
 _SUMMARY = re.compile(r"\b(?:que (?:encontraste|detectaste|viste)|que hay|hallazgos|resum(?:e|en)|what did you find)\b")
 _VERDICT = re.compile(r"\b(?:malware|malicios[oa]|sospechos[oa]|malicious|suspicious)\b")
 _VERDICT_REQUEST = re.compile(r"\b(?:veredicto|triaje|malware confirmado|confirma(?:r)? que sea malware|"
@@ -69,6 +74,17 @@ _API_REQUEST = re.compile(r"\b(?:apis?|importaciones|imports|capacidades|capabil
 _PE_FIELDS = re.compile(r"\b(?:seccion(?:es)?|entropia(?:s)?|entry[ -]point|punto de entrada|rva)\b")
 _COMPARE = re.compile(r"\b(?:compar\w*|contrasta\w*|diferen\w*|cambia\w*|cambios?|versus|vs|frente a|antes y despues)\b")
 _UNPACKED = re.compile(r"\b(?:desempa[qc]\w*|descompri\w*|copia derivada|unpack\w*)\b")
+_MEMORY_ROUTES = (
+    (r"\b(?:cmdline|comandos?|argumentos)\b", {"command_line"}, "cmdline"),
+    (r"\b(?:filescan|ejecutables?|archivos?|carpetas?|rutas?)\b", {"disk_path", "service_path"}, "filescan"),
+    (r"\b(?:svcscan|servicios?)\b", {"service", "service_path"}, "svcscan"),
+    (r"\b(?:netscan|puertos?|sockets?|conexiones?|trafico saliente)\b", {"socket_peer", "local_port", "remote_port"}, "netscan"),
+    (r"\b(?:pstree|pslist|procesos?|pid)\b", {"process", "network_process"}, "pstree"),
+)
+_MEMORY_LITERAL = re.compile(
+    r"""["“]([^"”]+)["”]|((?:[a-z]:[\\/]|\\\\)[^\s,;?]+|(?<!\w)\.[a-z0-9]{2,6}\b|"""
+    r"""[\w-]+\.(?:exe|dll|sys|bat|cmd|ps1|aspx|bin)\b|\b(?:system32|inetpub)\b)"""
+)
 _INVENTORY = re.compile(
     r"\b(?:inventario (?:de )?(?:herramientas|entornos)|entornos? disponibles|herramientas? (?:disponibles|instaladas)|"
     r"(?:herramientas?|entornos?).{0,75}\b(?:disponib\w*|instalad\w*|detectad\w*|hay|tienes)\b|"
@@ -119,7 +135,7 @@ def _overlaps(case):
         if _PRIVATE.search(observation.value):
             continue
         if observation.kind in _KINDS["domains"]:
-            value, group = normalize_domain(observation.value), "dominio"
+            value, group = _report_domain(observation.value), "dominio"
         elif observation.kind in _KINDS["ips"]:
             value, group = observation.value, "IP"
         elif observation.kind in {"socket_peer", "callback_peer"}:
@@ -133,7 +149,7 @@ def _overlaps(case):
 
 def _known_sources(question: str) -> set[str]:
     patterns = {"network": r"\b(?:pcapng?|captura)\b",
-                "memory": r"\b(?:memoria|volatility|netscan|pslist|pstree|cmdline)\b",
+                "memory": r"\b(?:memoria|volcado|memdump|volatility|netscan|pslist|pstree|cmdline|filescan|svcscan)\b|\.mem\b",
                 "sample": r"\b(?:muestra|binario|sample)\b"}
     return {source for source, pattern in patterns.items() if re.search(pattern, question)}
 
@@ -167,6 +183,9 @@ def _overview(case, *, verdict: bool = False) -> str:
     if not facts:
         lines.append(f"Observaciones conservadas: {sum(len(item.observations) for item in case)}.")
         lines.extend(f"- {finding['title']} · {item.name}" for item in case for finding in item.findings)
+    for item in case:
+        if not item.observations:
+            lines.extend(f"- {item.name} · {note}" for note in memory_diagnostics(item))
     if verdict:
         lines.extend(f"SHA-256 de {item.name}: {item.sha256}" for item in case)
         details = [(item, fact) for item, fact in _all(case)
@@ -362,22 +381,160 @@ def _named_artifact(case, names: list[str], *, contents: bool = False) -> str:
 
 def memory_plugins_for_question(question: str, mode: CaseMode) -> tuple[str, ...]:
     query = _fold(question)
-    if mode == "report" or (mode == "auto" and _REPORT.search(query)):
-        return ("info", "pstree", "netscan", "svcscan")
-    if _known_sources(query) == {"network"} and not re.search(r"\b(?:pid|process|proceso)\b", query):
+    report = mode == "report" or (mode == "auto" and _REPORT.search(query))
+    if not report and _known_sources(query) == {"network"} and not re.search(r"\b(?:pid|process|proceso)\b", query):
         return ()
     routes = (
         (r"\b(?:kernel|nucleo|sistema operativo|windows version)\b", ("info",)),
         (r"\b(?:inyec\w+|malfind)\b", ("malfind",)),
-        (r"\b(?:dll\w*|modulos?)\b", ("dlllist",)),
-        (r"\b(?:cmdline|command line|argumentos|linea de comando)\b", ("cmdline",)),
-        (r"\b(?:persistencia|servicios?|persistence|on.disk path)\b", ("svcscan", "pstree")),
-        (r"\b(?:filescan|archivos? en memoria|disk path|ruta .*disco)\b", ("filescan", "pstree")),
-        (r"\b(?:puertos?|sockets?|conexiones?|netscan|reverse shell)\b", ("netscan",)),
-        (r"\b(?:pid|ppid|procesos?|process(?:es)?)\b", ("pstree",)),
-        (r"\b(?:memoria|memdump|volcado|mem)\b", ("info",)),
+        (r"\b(?:modules|modulos? (?:del kernel|del nucleo))\b", ("modules",)),
+        (r"\b(?:dll\w*|modulos?(?! (?:del kernel|del nucleo)))\b", ("dlllist",)),
+        (r"\b(?:cmdline|command line|argumentos|comandos?)\b", ("cmdline",)),
+        (r"\b(?:svcscan|persistencia|servicios?|persistence|on.disk path)\b", ("svcscan", "pstree")),
+        (r"\b(?:filescan|ejecutables?|carpetas?|archivos? .*\b(?:memoria|volcado|memdump)|disk path|rutas? .*disco)\b", ("filescan",)),
+        (r"\b(?:puertos?|sockets?|conexiones?|netscan|trafico saliente|reverse shell|shell inversa)\b", ("netscan",)),
+        (r"\b(?:pslist|lista de procesos|procesos activos)\b", ("pslist",)),
+        (r"\b(?:pstree|pid|ppid|procesos?|process(?:es)?)\b", ("pstree",)),
     )
-    return tuple(dict.fromkeys(plugin for pattern, plugins in routes if re.search(pattern, query) for plugin in plugins))
+    relevant = tuple(plugin for pattern, plugins in routes if re.search(pattern, query) for plugin in plugins)
+    if report or (_SUMMARY.search(query) and re.search(r"\b(?:memoria|memdump|volcado|mem)\b", query)):
+        return tuple(dict.fromkeys((*DEFAULT_DUMP_PLUGINS, *relevant)))
+    if not relevant and re.search(r"\b(?:info|memoria|memdump|volcado|mem)\b", query):
+        return ("info",)
+    return tuple(dict.fromkeys(relevant))
+
+
+def _memory_field(case, query: str, focus_pid: str | None) -> CaseAnswer | None:
+    """Ordena filas observadas y conserva juntas las columnas del mismo plugin."""
+    intent = _FILE.sub(" ", query)
+    shell = bool(re.search(r"\b(?:reverse shell|shell inversa)\b", intent))
+    parent = bool(re.search(r"\b(?:ppid|padre)\b", intent))
+    if re.search(r"\b(?:kernel|nucleo|malfind|inyeccion|dlllist|modules)\b", intent) or (parent and not shell):
+        return None
+    routes = [(kinds, plugin) for pattern, kinds, plugin in _MEMORY_ROUTES if re.search(pattern, intent)]
+    if not routes and re.search(r"\b(?:donde|ubicacion|ruta)\b", intent) and _MEMORY_LITERAL.search(query):
+        routes = [({"disk_path", "service_path"}, "filescan")]
+    if not routes:
+        return None
+    kinds, plugin = routes[0]
+    kinds = set(kinds)
+    explicit_plugins = set(re.findall(r"\b(?:svcscan|filescan|pstree|pslist|cmdline|netscan)\b", intent))
+    pid = re.search(r"\bpid\s*[:#=]?\s*(\d{1,10})\b", intent)
+    endpoint = bool(re.search(r"\b(?:sockets?|conexiones?|netscan|trafico saliente)\b", intent))
+    combined = (len(explicit_plugins) > 1 or (pid is not None and endpoint)
+                or (shell and (endpoint or any(name == "pstree" for _, name in routes))))
+    if combined:
+        kinds.update(kind for group, _ in routes for kind in group)
+    expand_context = combined and (pid is not None or shell)
+    if expand_context:
+        kinds.update({"process", "network_process", "command_line", "disk_path", "socket_peer", "remote_port", "local_port"})
+    if parent:
+        kinds.add("ppid")
+    port = re.search(r"\bpuertos?\s*(?:tcp|udp)?\s*[:#=]?\s*(\d{1,5})\b", intent)
+    if not port and (plugin == "netscan" or endpoint):
+        port = re.search(r"(?<![\w.])\d{2,5}(?![\w.])", re.sub(r"\bpid\s*[:#=]?\s*\d+", "", intent))
+    port_number = port[port.lastindex or 0] if port else None
+    selected_pid = pid[1] if pid else focus_pid if re.search(r"\b(?:su|ese|dicho|mismo)\b", intent) else None
+    query = query.replace("/", "\\")
+    exclusion = re.search(r"\b(?:fuera de|excepto|excluye)\s+([^?;]+?)(?=\s+que\b|[?;]|$)", query)
+    excluded = set()
+    if exclusion:
+        excluded.update(re.findall(r"\b(?:system32|inetpub)\b", exclusion[1]))
+        excluded.update(a or b for a, b in _MEMORY_LITERAL.findall(exclusion[1]))
+        query = query[:exclusion.start()] + " " + query[exclusion.end():]
+    literals = {a or b for a, b in _MEMORY_LITERAL.findall(query)}
+    if re.search(r"\bejecutables?\b", intent) and not literals:
+        literals.add(".exe")
+    words = set(re.findall(r"\b[a-z0-9_-]{4,}\b", intent)) - {
+        "windows", "memoria", "volcado", "fuera", "lista", "listar", "muestra", "cuales", "observaste",
+        "procesos", "servicios", "comando", "comandos", "conexiones", "archivo", "archivos", "ruta", "rutas",
+        "ejecutables", "puerto", "puertos", "disco", "encontraste", "system32", "inetpub", "sobre",
+    }
+    ranked = []
+    direction = ("remote_port" if re.search(r"\b(?:remoto|destino|saliente)\b", intent)
+                 else "local_port" if re.search(r"\bpuertos? locales?\b", intent) else None)
+    if not combined and plugin == "netscan" and direction and not endpoint:
+        kinds = {direction}
+    socket_rows = False
+    for item in case:
+        rows = {}
+        if item.source != "memory":
+            continue
+        for fact in item.observations:
+            rows.setdefault(fact.reference, []).append(fact)
+        network_pids = {fact.pid for fact in item.observations if fact.kind == "socket_peer" and fact.pid}
+        for reference, facts in rows.items():
+            row_plugin = reference.partition(",")[0].removeprefix("windows.")
+            if explicit_plugins and not expand_context and row_plugin not in explicit_plugins:
+                continue
+            targets = [fact for fact in facts if fact.kind in kinds and
+                       (selected_pid is None or fact.pid == selected_pid)]
+            if not targets:
+                continue
+            text = " ".join(_fold(fact.value).replace("/", "\\") for fact in facts if fact.kind != "pid")
+            if any(term in text for term in excluded):
+                continue
+            hits = sum(bool(re.search(
+                ("" if term.startswith(".") else r"(?<![\w.-])") + re.escape(term) + r"(?![\w.])", text,
+            )) for term in literals)
+            if literals and not hits:
+                continue
+            ports = {fact.value for fact in facts if fact.kind in ({direction} if direction else {"local_port", "remote_port"})}
+            if port_number and (not combined or row_plugin == "netscan") and port_number not in ports and not (direction != "local_port" and any(
+                fact.kind == "socket_peer" and fact.value.endswith(f"]:{port_number}") for fact in facts
+            )):
+                continue
+            if row_plugin == "netscan" and any(fact.kind == "socket_peer" or (
+                fact.kind in {"remote_port", "local_port"} and fact.value.isdecimal() and int(fact.value) > 0
+            ) for fact in facts):
+                socket_rows = True
+            score = (hits, len(words & set(re.findall(r"\b[a-z0-9_-]{4,}\b", text))),
+                     targets[0].pid in network_pids, any(fact.kind == "socket_peer" for fact in facts),
+                     not bool(re.search(r"\\(?:system32|syswow64)\\", text)))
+            ranked.append((score, item, targets, facts, row_plugin))
+    notes = []
+    if (endpoint or combined and shell) and not socket_rows:
+        scope = f" para el PID {selected_pid}" if selected_pid else ""
+        notes.append(f"windows.netscan no aportó sockets observables{scope} en la evidencia consultada. "
+                     "Esto no permite determinar si hubo conexiones cerradas o ausentes de la captura.")
+        notes.extend(dict.fromkeys(note for item in case for note in memory_diagnostics(item)
+                                   if not note.startswith("windows.") or note.startswith("windows.netscan.")))
+    if combined and selected_pid and "cmdline" in explicit_plugins and not any(row[4] == "cmdline" for row in ranked):
+        notes.append(f"windows.cmdline no aportó una línea de comando observable para el PID {selected_pid}.")
+    if not ranked:
+        notes = list(dict.fromkeys([*notes, *(note for item in case for note in memory_diagnostics(item))]))
+        return CaseAnswer("\n".join(["No se encontraron coincidencias en la evidencia de memoria consultada.",
+                                     f"Consulta o importa la exportación de windows.{plugin}.", *notes]), "field", selected_pid)
+    ranked.sort(key=lambda row: row[0], reverse=True)
+    if combined:
+        first_by_plugin = {}
+        for index, row in enumerate(ranked):
+            first_by_plugin.setdefault(row[4], index)
+        first = set(first_by_plugin.values())
+        ranked = [row for _, row in sorted(enumerate(ranked), key=lambda entry: entry[0] not in first)]
+    lines = []
+    for _, item, targets, facts, row_plugin in ranked[:8]:
+        displayed = targets
+        if row_plugin == "netscan":
+            preferred = [fact for fact in targets if fact.kind == "socket_peer" and endpoint
+                         or fact.kind in {"local_port", "remote_port"} and fact.value == port_number]
+            displayed = preferred or targets
+        values = list(dict.fromkeys(f"PPID {fact.value}" if fact.kind == "ppid" else fact.value for fact in displayed))
+        if row_plugin == "netscan" and (endpoint or port_number) and (
+            owner := next((fact.value for fact in facts if fact.kind == "network_process"), None)
+        ):
+            values.append(owner)
+        fact = targets[0]
+        identity = f" (PID {fact.pid})" if fact.pid and (plugin == "pstree" or endpoint or port_number or combined) else ""
+        certainty = "Confirmado por evidencia" if fact.certainty == "observed" else "Inferido por correlación"
+        lines.append(f"{' · '.join(values)}{identity}\n{certainty} · {_reference(item, fact)}")
+    if len(ranked) > 8:
+        lines.append(f"{len(ranked) - 8} coincidencias adicionales. Acota por ruta, nombre, puerto o PID.")
+    pids = {row[2][0].pid for row in ranked if row[2][0].pid}
+    lines.extend(notes)
+    if shell:
+        lines.append("Las filas de memoria describen procesos y conexiones observados. La atribución a una shell inversa queda sin confirmar.")
+    return CaseAnswer("\n\n".join(lines), "field", pids.pop() if len(pids) == 1 else selected_pid)
 
 
 def _basename(value: str) -> str:
@@ -468,6 +625,172 @@ def _network_comparison(case) -> str:
     return "\n".join(lines)
 
 
+_PAYLOAD_SUFFIX = re.compile(r"\.(?:exe|dll|bin|ps1|vbs|vbe|js|jse|hta|bat|cmd|wsf|msi|aspx)(?:$|[?#])", re.I)
+_LOLBIN_NAME = re.compile(r"\b(?:powershell|cmd|wscript|cscript|rundll32|regsvr32|mshta|certutil|bitsadmin|msiexec|installutil|msbuild)\.exe\b", re.I)
+
+
+def _network_artifact_answer(case, intent, filenames, focus_pid):
+    pe_time = re.search(r"\b(?:compile timestamp|compilation timestamp|creation time|cabecera pe|time.?date.?stamp|fecha de (?:compilacion|creacion))\b", intent)
+    associated = bool(re.search(r"\basociad[ao] (?:a|con) (?:esa|la|esta) url\b", intent))
+    ip = (re.search(r"\bips?\b", intent) or associated
+          or (re.search(r"\bconexion\b", intent) and re.search(r"\b(?:malware|descarga|url)\b", intent)))
+    url = re.search(r"\b(?:urls?|descargo|descargad[oa]s?|descarga|primera etapa)\b", intent)
+    if ip and re.search(r"\b(?:que|cual(?:es)?) (?:fue la |es la )?(?:direccion )?ips?\b", intent):
+        url = None
+    domain = re.search(r"\b(?:dominios?|fqdn)\b", intent)
+    digest = re.search(r"\bsha-?256\b", intent)
+    dropped = re.search(r"\b(?:dropped|soltad[oa]s?|archivos? (?:depositados?|creados?))\b", intent)
+    lolbin = re.search(r"\b(?:lolbins?|ejecucion sigilosa)\b", intent)
+    full_path = bool(re.search(r"\b(?:full path|ruta completa|ruta absoluta)\b", intent))
+    payload = re.search(r"\b(?:payloads?|scripts?)\b", intent)
+    if digest and re.search(r"\b(?:ejecutables?|binarios?|segunda etapa|carga secundaria|pe)\b", intent):
+        payload = True
+    if not (pe_time or ip or url or digest or dropped or lolbin) and (
+        re.search(r"\b(?:c2|familia|family|beaconing)\b", intent) or _VERDICT_REQUEST.search(intent)
+    ):
+        return None
+    if ip and not url and re.search(r"\b(?:barrido|escaneo|reconocimiento)\b", intent):
+        return None
+    if not (pe_time or ip or url or domain or dropped or lolbin or payload):
+        return None
+    observed = _all(case)
+    keys = {name.casefold() for name in filenames if not name.lower().endswith((".pcap", ".pcapng", ".json", ".mem"))}
+    keys.update(re.findall(r"\b[\w-]+\.(?:txt|jpe?g|png|dat)\b", intent))
+    paths = [(item, fact) for item, fact in observed if fact.kind in {
+        "http_filename", "smb_filename", "http_path", "http_exchange", "http_header_exchange",
+        "sample_path", "sample_url", "command_line", "smb_ack", "smb_write",
+    }]
+    paths.sort(key=lambda pair: (not any(key in pair[1].value.casefold() for key in keys),
+                                 not bool(_PAYLOAD_SUFFIX.search(pair[1].value))))
+
+    def cited(rows, limit=6):
+        return [f"- {fact.value} · {_reference(item, fact)}" for item, fact in rows[:limit]]
+
+    body_targets = {(id(item), fact.value) for item, fact in observed if fact.kind == "http_body_review"
+                    and any(key in fact.value.casefold() for key in keys)}
+
+    def http_evidence(kind):
+        rows = [(item, fact) for item, fact in observed if fact.kind == kind]
+        if body_targets:
+            rows = [(item, fact) for item, fact in rows
+                    if (id(item), fact.value if kind == "http_body_review" else fact.reference.partition(" · ")[0])
+                    in body_targets]
+        rows.sort(key=lambda row: (
+            kind == "http_lolbin" and full_path and not re.match(r"^[A-Za-z]:[\\/]", row[1].value),
+            not any(key in (row[1].value + " " + row[1].reference).casefold() for key in keys),
+        ))
+        return [f"- {fact.value} · {_http_stream_reference(item, fact)}" for item, fact in rows[:6]]
+
+    kind = ("http_pe_timestamp" if pe_time else "http_lolbin" if lolbin else
+            "http_drop_candidate" if dropped else "http_pe_sha256" if digest and payload else None)
+    checks = []
+    reviewed = http_evidence("http_body_review") if kind else []
+    if kind and (extracted := http_evidence(kind)):
+        leads = {
+            "http_pe_timestamp": "TimeDateStamp declarado en la cabecera del PE recuperado. No acredita la fecha real de compilación.",
+            "http_pe_sha256": "SHA-256 de bytes de PE validados en cuerpos HTTP. La referencia indica si se delimitó un rango embebido.",
+            "http_lolbin": "Rutas y nombres de posibles LOLBins observados en los cuerpos HTTP. Su ejecución no está verificada.",
+            "http_drop_candidate": "Posibles archivos escritos, inferidos de argumentos literales del script. La escritura requiere corroboración en el host.",
+        }
+        if kind == "http_lolbin" and full_path and not any(re.match(r"^- [A-Za-z]:[\\/]", line) for line in extracted):
+            leads[kind] = "Se recuperaron nombres de LOLBins. La inspección no reveló una ruta completa."
+        return CaseAnswer("\n".join([leads[kind], *extracted, "", "Cuerpos HTTP revisados", *reviewed]), "field", focus_pid)
+    if reviewed:
+        missing = {
+            "http_pe_timestamp": "No se obtuvo una cabecera PE válida con TimeDateStamp legible.",
+            "http_pe_sha256": "No se validó un PE completo en los bytes disponibles ni en los literales decodificados.",
+            "http_lolbin": "No apareció un nombre o ruta literal de LOLBin en la inspección estática disponible.",
+            "http_drop_candidate": "No apareció un nombre de archivo como argumento literal de escritura.",
+        }
+        checks = [missing[kind], "Cuerpos HTTP revisados", *reviewed]
+        if not any(item.source == "sample" for item in case):
+            return CaseAnswer("\n".join(checks), "field", focus_pid)
+
+    if pe_time:
+        samples = [item for item in case if item.source == "sample" and (not keys or item.name.casefold() in keys)]
+        times = [(item, fact) for item in samples for fact in item.observations if fact.kind == "pe_timestamp"]
+        if times:
+            lines = ["Marca de tiempo declarada en la cabecera PE (UTC). El campo no verifica la fecha de compilación o creación."]
+            lines.extend(cited(times))
+        else:
+            lines = ["No se recuperó TimeDateStamp de una cabecera PE para el ejecutable consultado."]
+            lines.extend(f"- {item.name} · SHA-256 {item.sha256}" for item in samples)
+            lines.extend(cited(paths))
+        return CaseAnswer("\n".join([*checks, *lines]), "field", focus_pid)
+    if lolbin:
+        matches = [(item, fact) for item, fact in observed if fact.kind in {
+            "tool_string", "command_flag", "sample_path", "command_line", "http_path", "http_filename", "smb_filename",
+        } and _LOLBIN_NAME.search(fact.value)]
+        if full_path:
+            matches.sort(key=lambda row: not re.match(r"^[A-Za-z]:[\\/]", row[1].value))
+        lines = ["Nombres candidatos de LOLBin observados. Su presencia no verifica que se ejecutaran."] if matches else [
+            "No se extrajo un nombre de LOLBin verificable. Inspecciona el script recuperado o el flujo HTTP/SMB citado."]
+        lines.extend(cited(matches or paths))
+        return CaseAnswer("\n".join([*checks, *lines]), "field", focus_pid)
+    if dropped or (payload and (digest or not (url or ip or domain))):
+        relevant = [(item, fact) for item, fact in paths
+                    if _PAYLOAD_SUFFIX.search(fact.value) or any(key in fact.value.casefold() for key in keys)]
+        lines = ["Artefactos observados. Una ruta o petición no confirma una escritura ni una ejecución."]
+        if dropped:
+            kinds = {"smb_ack": 0, "smb_write": 0, "smb_filename": 1, "http_filename": 1, "sample_path": 1}
+            lines.extend(cited(sorted(paths, key=lambda pair: kinds.get(pair[1].kind, 2))))
+        else:
+            lines.extend(cited(relevant or paths))
+        if not paths:
+            lines.append("No se recuperaron rutas ni nombres en la evidencia disponible.")
+        if digest:
+            candidates = keys or {_basename(fact.value.split("?", 1)[0]) for _, fact in relevant}
+            samples = [item for item in case if item.source == "sample"
+                       and (not candidates or item.name.casefold() in candidates)]
+            lines.extend(f"- SHA-256 de la muestra {item.name} · {item.sha256}" for item in samples)
+            if not samples:
+                lines.append("Para calcular el SHA-256 del archivo completo, recupera el objeto del flujo citado e incorpora la muestra.")
+        elif dropped:
+            lines.append("Para confirmar archivos escritos por el script, contrasta el objeto recuperado con registros de escritura del host.")
+        return CaseAnswer("\n".join([*checks, *lines]), "field", focus_pid)
+
+    if domain and not (ip or url) and re.search(r"\b(?:c2|familia|family|beaconing)\b", intent):
+        return None
+    groups = {}
+    for item, fact in observed:
+        if fact.kind in {"http_path", "http_host", "http_peer"}:
+            groups.setdefault((id(item), fact.reference), {})[fact.kind] = fact.value
+    requests = [(item, fact, groups.get((id(item), fact.reference), {})) for item, fact in paths if fact.kind == "http_path"]
+    requests.sort(key=lambda row: (not any(key in row[1].value.casefold() for key in keys),
+                                   not bool(_PAYLOAD_SUFFIX.search(row[1].value))))
+    lines = []
+    if url:
+        lines.append("URLs y rutas observadas en la evidencia")
+        for item, fact, fields in requests[:8]:
+            host = fields.get("http_host", "")
+            value = f"http://{host}{fact.value}" if re.fullmatch(r"[a-zA-Z0-9.\-:\[\]]+", host) else fact.value
+            peer = f" · destino observado {fields['http_peer']}" if "http_peer" in fields else ""
+            lines.append(f"- {value}{peer} · {_reference(item, fact)}")
+        lines.extend(cited([(item, fact) for item, fact in paths if fact.kind in {"sample_url", "http_exchange", "http_header_exchange"}]))
+        if len(lines) == 1:
+            lines.extend(cited([(item, fact) for item, fact in observed if fact.kind in _KINDS["domains"]]))
+        if len(lines) == 1:
+            lines.append("No se observó una URL ni una ruta en los datos disponibles.")
+    if ip:
+        lines.append("Direcciones IP observadas")
+        if "origen" not in intent and (associated or url or re.search(r"\b(?:conexion|descarga|servidor|destino)\b", intent)):
+            for item, fact, fields in requests[:8]:
+                if peer := fields.get("http_peer"):
+                    lines.append(f"- {peer} · destino de {fact.value} · {_reference(item, fact)}")
+        if lines[-1] == "Direcciones IP observadas":
+            kinds = {"source_ip"} if "origen" in intent else {"destination_ip", "remote_ip"} if "destino" in intent else _KINDS["ips"]
+            lines.extend(cited([(item, fact) for item, fact in observed if fact.kind in kinds]))
+            if lines[-1] == "Direcciones IP observadas":
+                lines.append("No se observaron direcciones IP para ese alcance.")
+            elif associated:
+                lines.append("Estas IP figuran en la evidencia. Falta vincularlas con una solicitud HTTP concreta.")
+    if domain and not (ip or url):
+        lines.append("Dominios observados")
+        lines.extend(cited([(item, fact) for item, fact in observed if fact.kind in _KINDS["domains"]
+                            and _report_domain(fact.value)]) or ["No se observaron nombres de dominio."])
+    return CaseAnswer("\n".join(lines), "field", focus_pid) if lines else None
+
+
 def _answer_case(
     case: tuple[CaseEvidence, ...], question: str, *, mode: CaseMode = "auto", focus_pid: str | None = None,
 ) -> CaseAnswer:
@@ -498,6 +821,15 @@ def _answer_case(
             return CaseAnswer("El archivo nombrado no está incorporado al caso.", "field", focus_pid)
         return CaseAnswer(render_case_report(case), "report", focus_pid)
     intent = _FILE.sub(" ", query)
+    known_sources = _known_sources(query)
+    memory_selected = "memory" in known_sources or any(item.source == "memory" for item in named)
+    shell_context = re.search(r"\b(?:reverse shell|shell inversa)\b", intent)
+    implicit_memory = not known_sources and not named and (
+        all(item.source == "memory" for item in case) or shell_context and any(item.source == "memory" for item in case)
+    )
+    if memory_selected or (case and implicit_memory):
+        if memory_answer := _memory_field(case, query, focus_pid):
+            return memory_answer
     artifact_keys = [_basename(name[:-4] + ".aspx" if name.lower().endswith(".apx") else name)
                      for name in artifacts]
     if re.search(r"\b(?:ruido|linea base|trafico (?:normal|rutinario)|baseline)\b", intent):
@@ -516,6 +848,8 @@ def _answer_case(
             ), "field", focus_pid)
         return CaseAnswer("No observable en la evidencia actual: no se correlacionó un puerto de retorno con lo solicitado.",
                           "field", focus_pid)
+    if forensic_answer := _network_artifact_answer(case, intent, filenames, focus_pid):
+        return forensic_answer
     if artifact_keys and re.search(r"\b(?:transferen\w*|ejecuci\w*|ejecuto|escritur\w*|escribio)\b", intent):
         return CaseAnswer(_transfer_status(case, artifact_keys), "field", focus_pid)
     samples = tuple(item for item in case if item.source == "sample")
@@ -702,6 +1036,8 @@ def _answer_case(
         kinds = {"destination_ip", "remote_ip"}
     if kind == "ports" and (selected_pid is not None or "memory" in requested_sources):
         kinds = {"remote_port", "local_port"}
+        if re.search(r"\b(?:sockets?|conexiones?|netscan)\b", query):
+            kinds = {"socket_peer"}
         if re.search(r"\b(?:remoto|destino|saliente)\b", query):
             kinds = {"remote_port"}
         elif re.search(r"\blocal\b", query):
@@ -725,9 +1061,11 @@ def _answer_case(
             notes = _packing_notes(case)
             if notes:
                 missing += "\n" + "\n".join(notes)
-        if kind in {"kernel_base", "disk_path", "processes", "ppid"}:
-            failures = [note for item in case if item.source == "memory" for note in item.limitations
-                        if "no entregó resultados" in note or "superó su plazo" in note]
+        plugins = memory_plugins_for_question(question, "field")
+        if plugins or "memory" in requested_sources:
+            failures = [note for item in case for note in memory_diagnostics(item)
+                        if not item.observations or not note.startswith("windows.")
+                        or any(note.startswith(f"windows.{plugin}.") for plugin in plugins)]
             if failures:
                 missing += "\n" + "\n".join(failures)
         if kind == "reverse_port":
@@ -855,12 +1193,212 @@ def _incident_actions(observed, scan):
     return lines, artifacts, ports
 
 
+_MEMORY_PATH = re.compile(r"\\(?:start menu\\programs\\startup|programdata|users|temp|appdata)\\", re.I)
+_SYSTEM_PATH = re.compile(r"\\(?:system32|syswow64|winsxs)\\", re.I)
+_ROUTINE_PORTS = {"0", "53", "67", "68", "80", "123", "135", "137", "138", "139", "443", "445", "5353", "5355"}
+
+
+def _memory_report_rows(item, incident_ports, sample_names):
+    rows = {}
+    for fact in item.observations:
+        if fact.kind != "pid":
+            rows.setdefault(fact.reference, []).append(fact)
+    groups = {}
+    linked_pids = set()
+
+    def rank(facts):
+        port = next((f.value.rsplit(":", 1)[-1] for f in facts if f.kind == "socket_peer"), "")
+        ports = {port, *(f.value for f in facts if f.kind in {"remote_port", "local_port"})}
+        text = " ".join(f.value for f in facts).replace("/", "\\")
+        named = any(_basename(f.value) in sample_names for f in facts
+                    if f.kind in {"process", "network_process", "disk_path", "service_path"})
+        path = bool(_MEMORY_PATH.search(text))
+        nonstandard = any(value.isdecimal() and value not in _ROUTINE_PORTS for value in ports
+                          if value == port or any(f.kind == "remote_port" and f.value == value for f in facts))
+        executable = bool(re.search(r"\.(?:exe|dll|ps1|bat|cmd)\b", text, re.I) and "\\" in text and not _SYSTEM_PATH.search(text))
+        return (bool(ports & incident_ports), named, path, nonstandard, executable)
+
+    for facts in rows.values():
+        score = rank(facts)
+        if any(score) and facts[0].pid:
+            linked_pids.add(facts[0].pid)
+        plugin = facts[0].reference.partition(",")[0]
+        groups.setdefault(plugin, []).append((score, facts))
+    for plugin, entries in groups.items():
+        entries.sort(key=lambda entry: (*entry[0], entry[1][0].pid in linked_pids), reverse=True)
+    return groups
+
+
+def _report_correlation(case, observed):
+    net_ports, samples = {}, {}
+    for item in case:
+        if item.source == "sample":
+            samples.setdefault(_basename(item.name), item)
+    for item, fact in observed:
+        if item.source != "network":
+            continue
+        if fact.kind in {"reverse_port", "callback_port", "destination_port"} and fact.value.isdecimal():
+            if fact.kind != "destination_port" or fact.value not in _ROUTINE_PORTS:
+                if fact.kind != "destination_port" or fact.value not in net_ports:
+                    net_ports[fact.value] = (item, fact)
+        elif fact.kind == "flow":
+            flow = re.search(r"→ \[[^\]]+\]:(\d+) (?:TCP|UDP)\b", fact.value)
+            if flow and flow[1] not in _ROUTINE_PORTS:
+                net_ports.setdefault(flow[1], (item, fact))
+    links = {}
+    for item, fact in observed:
+        if item.source != "memory":
+            continue
+        if fact.kind in {"socket_peer", "remote_port", "local_port"}:
+            port = fact.value.rsplit(":", 1)[-1]
+            if port in net_ports:
+                peer = _reference(*net_ports[port])
+                key = ("puerto", item.sha256, fact.reference, port)
+                priority = 0 if net_ports[port][1].kind in {"reverse_port", "callback_port"} else 2
+                links.setdefault(key, (priority,
+                                       f"Puerto {port} compartido entre Memoria y Red · {_reference(item, fact)} | {peer}. "
+                                       "Coincidencia de puerto, sin identidad de flujo verificada."))
+        elif fact.kind in {"process", "network_process", "disk_path", "service_path"}:
+            name = _basename(fact.value)
+            if sample := samples.get(name):
+                key = ("nombre", name)
+                links.setdefault(key, (1, f"Nombre {sample.name} en Memoria y Muestra · {_reference(item, fact)} | "
+                                       f"Muestra · {sample.name} · SHA-256 {sample.sha256[:12]}…. "
+                                       "Coincidencia de nombre, sin identidad binaria verificada."))
+    return net_ports, set(samples), [text for _, text in sorted(links.values(), key=lambda link: link[0])]
+
+
+def _report_domain(value: str) -> str | None:
+    domain = normalize_domain(value.strip())
+    return domain if domain and "." in domain and not domain.rsplit(".", 1)[-1].isdecimal() else None
+
+
+_HTTP_ARTIFACT_LABELS = {
+    "http_pe_sha256": "SHA-256 del PE reconstruido",
+    "http_pe_timestamp": "TimeDateStamp declarado (PE)",
+    "http_lolbin": "Ruta o nombre de LOLBin",
+    "http_drop_candidate": "Archivo candidato a escritura",
+}
+_BODY_HASH = re.compile(r"\bSHA-256 ([a-f0-9]{64})\b", re.I)
+
+
+def _http_stream_reference(item, fact):
+    frame = re.search(r"trama final (\d+), HTTP", fact.reference)
+    if not frame:
+        return _reference(item, fact)
+    for native in item.observations:
+        if native.kind == "http_header_exchange" and (match := re.match(
+            rf"TShark trama {frame[1]}, (tcp\.stream == \d+)\b", native.reference,
+        )):
+            return f"{_reference(item, fact)} · {match[1]} (TShark)"
+    return _reference(item, fact)
+
+
+def _http_report_evidence(observed):
+    artifacts = [(item, fact) for item, fact in observed if item.source == "network" and fact.kind in _HTTP_ARTIFACT_LABELS]
+    bodies = {}
+    hosts = {}
+    for item, fact in observed:
+        if item.source != "network":
+            continue
+        if fact.kind in {"http_body_review", "http_exchange"} and (match := _BODY_HASH.search(fact.reference)):
+            bodies.setdefault((id(item), fact.value, match[1].lower()), (item, fact))
+        elif fact.kind in {"http_host", "http_peer", "destination_ip"}:
+            if frame := re.match(r"(?:paquetes?|TShark trama) (\d+)\b", fact.reference):
+                hosts.setdefault((id(item), frame[1]), {}).setdefault(fact.kind, set()).add(fact.value)
+    artifact_bodies = {(id(item), fact.reference.partition(" · ")[0], match[1].lower())
+                       for item, fact in artifacts if (match := _BODY_HASH.search(fact.reference))}
+    related = {}
+    downloads = []
+    for (identity, path, digest), (item, fact) in bodies.items():
+        if (identity, path, digest) not in artifact_bodies and not _PAYLOAD_SUFFIX.search(path):
+            continue
+        if not re.search(r"\bHTTP (?:GET / )?2\d\d\b", fact.reference):
+            continue
+        downloads.append((item, fact))
+        if frame := (re.match(r"paquetes? (\d+)\b", fact.reference)
+                     or re.search(r"\bsolicitud (\d+)\b", fact.reference)):
+            request = {kind: next(iter(values)) for kind, values in hosts.get((identity, frame[1]), {}).items()
+                       if len(values) == 1}
+            if host := _report_domain(request.get("http_host", "").split(":", 1)[0]):
+                if not _baseline(host):
+                    related.setdefault(host, (item, fact))
+            address = request.get("http_peer") or request.get("destination_ip")
+            if address:
+                try:
+                    related.setdefault(str(ip_address(address)), (item, fact))
+                except ValueError:
+                    pass
+    return artifacts, bodies, downloads, related
+
+
+def _http_host_hunts(artifacts, ips, domains):
+    lines, rules = [], []
+    for kind, event, field, label in (
+        ("http_lolbin", 1, "Image", "Creación de proceso con un LOLBin referenciado en el cuerpo HTTP"),
+        ("http_drop_candidate", 11, "TargetFilename", "Creación de un archivo candidato del script HTTP"),
+    ):
+        names = list(dict.fromkeys(_basename(fact.value) for _, fact in artifacts if fact.kind == kind
+                                   and re.fullmatch(r"[\w.-]{1,160}", _basename(fact.value))))[:12]
+        if not names:
+            continue
+        clauses = " OR ".join(f"{field}={json.dumps('*' + name)}" for name in names)
+        lines.extend((f"Splunk · Sysmon EventCode={event} · {label}", "~~~spl",
+                      f"search EventCode={event} ({clauses})", "~~~"))
+        suffixes = ["\\" + name for name in names]
+        if kind == "http_drop_candidate":
+            full_paths = {value.casefold() for _, fact in artifacts if fact.kind == kind
+                          and (value := fact.value.replace("/", "\\"))
+                          and re.fullmatch(r"[A-Za-z]:\\[\w .\\-]{1,250}", value)}
+            suffixes = list(dict.fromkeys(path[2:] for path in sorted(full_paths) if _basename(path) in names))
+            suffixes.extend("\\" + name for name in names if not any(_basename(path) == name for path in suffixes))
+        rules.append({"title": label, "status": "experimental",
+                      "logsource": {"product": "windows", "service": "sysmon"},
+                      "detection": {"selection": {"EventID": event, f"{field}|endswith": suffixes},
+                                    "condition": "selection"}, "level": "medium"})
+    for values, event, field in ((ips, 3, "DestinationIp"), (domains, 22, "QueryName")):
+        if values:
+            clauses = " OR ".join(f"{field}={json.dumps(value)}" for value in values[:12])
+            lines.extend((f"Splunk · Sysmon EventCode={event} · pivote del flujo HTTP", "~~~spl",
+                          f"search EventCode={event} ({clauses})", "~~~"))
+    if rules:
+        lines.extend(("Sigma · pivotes de host derivados de la captura", "~~~yaml",
+                      yaml.safe_dump_all(rules, allow_unicode=True, sort_keys=False, explicit_start=True).rstrip(), "~~~"))
+    return lines
+
+
 def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
     observed = _all(case)
+    http_artifacts, http_bodies, http_downloads, http_infra = _http_report_evidence(observed)
+    infra_domains = [value for value in http_infra if _report_domain(value)]
+    infra_ips = [value for value in http_infra if value not in infra_domains]
+    http_hashes = list(dict.fromkeys(fact.value.lower() for _, fact in http_artifacts
+                                    if fact.kind == "http_pe_sha256" and re.fullmatch(r"[a-fA-F0-9]{64}", fact.value)))
+    complete_body_hashes = [digest for (_, _, digest), (_, fact) in http_bodies.items()
+                            if not re.search(r"incompleta|rango parcial", fact.reference, re.I)]
+    http_paths = list(dict.fromkeys([*(fact.value for _, fact in http_downloads),
+                                    *(path for _, path, _ in http_bodies)]))
+    lolbin_names = {_basename(fact.value) for _, fact in http_artifacts if fact.kind == "http_lolbin"}
+    candidate_writes = any(fact.kind == "http_drop_candidate" for _, fact in http_artifacts)
     overlaps = _overlaps(case)
+    net_ports, sample_names, links = _report_correlation(case, observed)
+    incident_ports = {port for port, (_, fact) in net_ports.items() if fact.kind in {"reverse_port", "callback_port"}}
+    memory_rows = {id(item): _memory_report_rows(item, incident_ports, sample_names)
+                   for item in case if item.source == "memory"}
+    ranked_memory = [(score, item, facts) for item in case if item.source == "memory"
+                     for entries in memory_rows[id(item)].values() for score, facts in entries[:2] if any(score)]
+    memory_signals = [(item, facts) for _, item, facts in sorted(ranked_memory, key=lambda row: row[0], reverse=True)]
+    def memory_line(item, facts):
+        values = " · ".join(f"{fact.kind} {_md(fact.value)} ({'Observado' if fact.certainty == 'observed' else 'Inferido'})"
+                            for fact in facts)
+        return f"{values} · {_md(_reference(item, facts[0]))}"
+
     signal_kinds = {"scan_source", "http_tool", "unc_path", "smb_ack", "smb_write", "callback_port", "reverse_port",
-                    "shell_banner", "http_filename", "network_process", "service_path"}
+                    "shell_banner", "http_filename"}
     dated_signals = [(item, fact) for item, fact in observed if fact.timestamp and fact.kind in signal_kinds]
+    dated_signals.extend((item, fact) for item, fact in http_downloads if fact.timestamp)
+    dated_signals.extend((item, fact) for item, facts in memory_signals
+                         if (fact := next((row for row in facts if row.timestamp), None)))
     timed = sorted(
         dated_signals or [(item, fact) for item, fact in observed if fact.timestamp and fact.kind in _CLOCK
                           and not (fact.kind in _KINDS["domains"] and _baseline(fact.value.lower().rstrip(".")))],
@@ -881,12 +1419,23 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
         lines.append("Señales para triaje: " + _md(", ".join(findings)) + ".")
     if overlaps:
         lines.append(f"Se correlacionaron {len(overlaps)} valores idénticos en fuentes distintas.")
+    if http_artifacts:
+        lines.extend(("", "### Artefactos y cargas extraídas de red"))
+        for item, fact in http_artifacts:
+            certainty = "Observado" if fact.certainty == "observed" else "Inferido"
+            lines.append(f"- {_HTTP_ARTIFACT_LABELS[fact.kind]} · {_md(fact.value)} · {certainty} · {_md(_http_stream_reference(item, fact))}")
+    if memory_signals:
+        lines.extend(("", "### Evidencia de memoria destacada"))
+        lines.extend(f"- {memory_line(item, facts)}" for item, facts in memory_signals[:8])
+    if links:
+        lines.extend(f"- Inferido por correlación · {_md(link)}" for link in links[:3])
     for item, fact in ((item, fact) for item, fact in observed if fact.kind in {"reverse_port", "callback_port"}):
         lines.append(f"- Conexión candidata al puerto {_md(fact.value)} · Inferido por correlación · {_md(_reference(item, fact))}.")
         break
     lines.extend(("", "### Cronología de interés" if dated_signals else "### Cronología disponible"))
     for item, fact in timed[:30]:
-        lines.append(f"- {fact.timestamp} · {_md(fact.value)} · {_md(_reference(item, fact))}")
+        certainty = "Observado" if fact.certainty == "observed" else "Inferido"
+        lines.append(f"- {fact.timestamp} · {_md(fact.value)} · {certainty} · {_md(_reference(item, fact))}")
     if not timed:
         lines.append("Sin marcas temporales verificables. Las referencias conservan el orden de paquetes o filas.")
     elif len(timed) > 30:
@@ -903,10 +1452,26 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
             lines.append("Sin archivos aportados para esta fuente.")
         for item in files:
             lines.append(f"- **{_md(item.name)}** · SHA-256 {item.sha256} · {item.size} bytes.")
+            if item.source == "memory" and item.disk_backed and not item.observations:
+                lines.append("  - **Análisis de memoria sin observaciones.**")
+                lines.extend(f"    - {note}" for note in memory_diagnostics(item))
             for finding in item.findings:
                 lines.append(f"  - {_md(finding['title'])} · {_md(finding['evidence_sanitized'])}")
+            if source == "memory":
+                for plugin, entries in memory_rows[id(item)].items():
+                    lines.append(f"  - **{_md(plugin)}** · {len(entries)} filas con observaciones")
+                    lines.extend(f"    - {memory_line(item, facts)}" for _, facts in entries[:8])
+                    if len(entries) > 8:
+                        lines.append(f"    - {len(entries) - 8} filas adicionales en el inventario del caso.")
+                continue
             inventory = {"flow", "destination_port", "pe_import", "source_ip", "destination_ip", "pid"}
             priority = [fact for source_item, fact in _key_evidence((item,))]
+            if source == "network":
+                priority = [fact for source_item, fact in http_artifacts if source_item is item] + priority
+            if source == "sample":
+                for kind in ("pe_entry_point", "pe_entry_section", "unpacked_sha256", "packer_marker",
+                             "pe_section", "runtime_marker", "sample_capability", "sample_url", "domain"):
+                    priority.extend([fact for fact in item.observations if fact.kind == kind][:3])
             ordered = list(dict.fromkeys([*priority, *sorted(item.observations, key=lambda fact: fact.kind in inventory)]))
             for fact in ordered[:32]:
                 certainty = "Observado" if fact.certainty == "observed" else "Inferido"
@@ -919,7 +1484,10 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
     for group, value, sources in overlaps[:20]:
         refs = " | ".join(_reference(item, fact) for item, fact in sources.values())
         lines.append(f"- **Inferido por correlación** · {group} {_md(value)} se repite en {_md(refs)}.")
-    if not overlaps:
+    lines.extend(f"- **Inferido por correlación** · {_md(link)}" for link in links[:20])
+    for endpoint, (item, fact) in list(http_infra.items())[:12]:
+        lines.append(f"- Servidor asociado a la solicitud de {_md(fact.value)} · {_md(endpoint)} · {_md(_http_stream_reference(item, fact))}.")
+    if not overlaps and not links:
         lines.append("Sin coincidencias exactas de IP, dominio o socket entre fuentes distintas.")
     lines.append("Una coincidencia por sí sola carece de evidencia de causalidad o autoría.")
 
@@ -932,24 +1500,60 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
     if packing:
         lines.append(f"- Stealth · [T1027.002 Software Packing](https://attack.mitre.org/techniques/T1027/002/) "
                      f"· Inferencia basada en secciones del PE: {_md(_reference(*packing))}.")
-    if not scan and not packing:
+    http_techniques = []
+    for applicable, identifier, label, detail in (
+        (bool(http_downloads), "T1105", "Ingress Tool Transfer", "transferencia de contenido por una respuesta HTTP observada"),
+        ("powershell.exe" in lolbin_names, "T1059.001", "PowerShell", "uso de PowerShell según la referencia recuperada del script"),
+        (bool(lolbin_names & {"regsvcs.exe", "regasm.exe"}), "T1218.009", "Regsvcs/Regasm",
+         "ejecución mediante RegSvcs o RegAsm según la referencia estática"),
+    ):
+        if applicable:
+            http_techniques.append(identifier)
+            lines.append(f"- [{identifier} {label}](https://attack.mitre.org/techniques/{identifier.replace('.', '/')}/) "
+                         f"· Compatible con {detail}. La ejecución en el host queda sin verificar.")
+    if candidate_writes:
+        lines.append("- Argumentos de escritura compatibles con preparación de archivos. Falta corroboración de escritura en el host.")
+    if not (scan or packing or http_techniques or candidate_writes):
         lines.append("Sin técnicas respaldadas por las observaciones disponibles.")
     lines.extend(("", "### Cyber Kill Chain"))
-    lines.append("- Reconnaissance · Posible según barrido; momento respecto a un compromiso desconocido." if scan
-                 else "- Sin fases atribuibles con la evidencia actual.")
+    if scan:
+        lines.append("- Reconnaissance · Posible según barrido; momento respecto a un compromiso desconocido.")
+    if http_downloads:
+        lines.append("- Delivery · Compatible con entrega por HTTP según los cuerpos recuperados.")
+    if lolbin_names or candidate_writes:
+        lines.append("- Installation · Hipótesis para corroborar con telemetría de ejecución y escritura del host.")
+    if not (scan or http_downloads or lolbin_names or candidate_writes):
+        lines.append("- Sin fases atribuibles con la evidencia actual.")
     lines.extend(("", "### Diamond Model", "- Adversary · Sin atribución verificada.",
-                  "- Capability · " + ("Sondeo de puertos observado." if scan else "Sin capacidad ejecutada verificada."),
-                  "- Infrastructure · " + ("IP o dominios compartidos entre fuentes; véase correlación." if overlaps
+                  "- Capability · " + ("Referencias estáticas a intérpretes o utilidades de Windows." if lolbin_names else
+                                      "Sondeo de puertos observado." if scan else "Sin capacidad ejecutada verificada."),
+                  "- Infrastructure · " + (_md(", ".join(list(http_infra)[:12])) + ". Asociados a solicitudes HTTP observadas." if http_infra
+                                            else "IP o dominios compartidos entre fuentes; véase correlación." if overlaps
                                             else "Sin infraestructura atribuida al incidente."),
                   "- Victim · Identidad y alcance sin validar.", "", "### Pyramid of Pain"))
     for label, kinds in (
         ("Hashes", {"md5", "sha1", "sha256"}), ("IP", _KINDS["ips"]), ("Dominios", _KINDS["domains"]),
         ("Artefactos de host y red", {"unc_path", "service_path", "http_path", "mutex"}),
-        ("Herramientas candidatas", {"http_user_agent", "packer"}), ("TTP", {"scan_source"}),
+        ("Herramientas candidatas", {"http_user_agent", "packer"}),
     ):
-        values = [fact.value for _, fact in observed if fact.kind in kinds and not _PRIVATE.search(fact.value)
-                  and (label != "Dominios" or not _baseline(fact.value.lower().rstrip(".")))]
-        lines.append(f"- {label} · {_md(', '.join(list(dict.fromkeys(values))[:4])) if values else 'Sin valores observables.'}")
+        values = [fact.value for _, fact in observed if fact.kind in kinds and not _PRIVATE.search(fact.value)]
+        limit = 4
+        if label == "Hashes":
+            values = [*http_hashes, *(key[2] for key in http_bodies), *values]
+            limit = 12
+        if label == "Artefactos de host y red":
+            paths = [fact.value for _, fact in http_artifacts if fact.kind == "http_drop_candidate"
+                     or (fact.kind == "http_lolbin" and re.match(r"^[A-Za-z]:[\\/]", fact.value))]
+            values = [*paths, *http_paths, *values]
+            limit = 16
+        if label == "Dominios":
+            values = [domain for value in values if (domain := _report_domain(value)) and not _baseline(domain)]
+        lines.append(f"- {label} · {_md(', '.join(list(dict.fromkeys(values))[:limit])) if values else 'Sin valores observables.'}")
+    behaviors = [value for applicable, value in ((scan, "Barrido de puertos compatible con T1046"),
+                                                (packing, "Empaquetado compatible con T1027.002")) if applicable]
+    behaviors.extend(f"Evidencia compatible con {technique}" for technique in http_techniques)
+    lines.append("- TTP · " + (". ".join(behaviors) + ". Atribución sin confirmar." if behaviors
+                               else "Sin técnicas respaldadas por la evidencia disponible."))
 
     lines.extend(("", "## 5. Detección y threat hunting", ""))
     domains = list(dict.fromkeys(
@@ -960,6 +1564,7 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
     domains = [domain for domain in domains
                if not _baseline(domain) and (is_suspicious_domain(domain) or domain in reference_domains)][:10]
     hashes = list(dict.fromkeys(item.sha256 for item in case if item.source == "sample"))[:10]
+    network_hashes = list(dict.fromkeys(http_hashes or complete_body_hashes))[:12]
     if domains:
         queries = " OR ".join(f"query={json.dumps(domain)}" for domain in domains)
         lines.extend(("Splunk, para un índice con el campo DNS query:", "~~~spl", f"search {queries}", "~~~"))
@@ -970,6 +1575,13 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
         conditions = " or ".join(f'hash.sha256(0, filesize) == "{digest}"' for digest in hashes)
         lines.extend(("YARA · coincidencia exacta con la muestra del caso", "~~~yara", 'import "hash"',
                       f"rule SovereignSec_Case_Sample {{ condition: {conditions} }}", "~~~"))
+    if network_hashes:
+        conditions = " or ".join(f'hash.sha256(0, filesize) == "{digest}"' for digest in network_hashes)
+        label = "PE reconstruido" if http_hashes else "cuerpo HTTP completo"
+        lines.extend((f"YARA · coincidencia exacta con bytes de {label}", "~~~yara", 'import "hash"',
+                      f"rule SovereignSec_HTTP_Artifact {{ condition: {conditions} }}", "~~~"))
+    http_hunts = _http_host_hunts(http_artifacts, infra_ips, infra_domains)
+    lines.extend(http_hunts)
     if scan:
         lines.append("SIEM/NDR: pivota en conexiones por origen y destino y valida el número de puertos distintos.")
     incident_lines, incident_files, incident_ports = _incident_actions(observed, scan)
@@ -987,7 +1599,7 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
                 f'content:"{domain}"; nocase; bsize:{len(domain)}; sid:{9100000 + index}; rev:1;)'
             )
         lines.append("~~~")
-    if not domains and not hashes and not scan and not incident_lines:
+    if not any((domains, hashes, network_hashes, scan, incident_lines, http_hunts)):
         lines.append("Sin indicadores para una consulta específica. Amplía las fuentes antes de definir reglas.")
     lines.extend(("", "## 6. Contención, erradicación y remediación", "",
                   "1. Preserva originales y exportaciones, verifica sus SHA-256 y documenta la cadena de custodia.",
@@ -1006,15 +1618,23 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
                        + ", ".join(incident_ports[:6]) + " antes de imponer bloqueos.")
     if "service_path" in observed_kinds:
         actions.append("Comprueba el origen, firma y configuración de arranque de los servicios citados antes de retirarlos.")
+    if http_artifacts:
+        actions.append("Cruza los identificadores de los flujos y las huellas recuperadas con la telemetría del host. "
+                       "Verifica los procesos y las escrituras candidatas antes de intervenir.")
     lines.extend(f"{number}. {action}" for number, action in enumerate(actions, 4))
     lines.extend(("", "## 7. Limitaciones y siguientes pasos forenses", ""))
-    for limitation in dict.fromkeys(note for item in case for note in item.limitations):
+    for limitation in dict.fromkeys(
+        note for item in case for note in item.limitations
+        if item.observations or note not in memory_diagnostics(item)
+    ):
         lines.append(f"- {limitation}")
     lines.extend(f"- {_md(note)}" for note in _packing_notes(case)
                  if not any(note in item.limitations for item in case))
     if not any(item.source == "memory" for item in case):
         lines.append("- Para validar procesos, sockets, servicios o base del kernel, aporta exportaciones JSON de Volatility 3.")
     if not any(item.source == "sample" for item in case):
-        lines.append("- Para comparar hashes, secciones o familias candidatas, aporta la muestra original y reglas YARA locales.")
+        lines.append("- Para comparar con el archivo real en disco o evaluar una familia candidata, aporta la muestra del host y reglas YARA locales.")
+    if http_artifacts:
+        lines.append("- Las rutas literales del cuerpo HTTP describen indicios estáticos. Falta corroborar ejecución o escritura en el host.")
     lines.append("- Las atribuciones y la función de C2 requieren corroboración independiente. Inteligencia externa: sin consultas.")
     return "\n".join(lines).rstrip() + "\n"

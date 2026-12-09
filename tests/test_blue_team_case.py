@@ -1,8 +1,10 @@
 """Casos sintéticos de red, memoria y muestras, sin ejecución de binarios."""
 
 import io
+import base64
 import json
 import struct
+import subprocess
 from hashlib import sha256
 from pathlib import Path
 
@@ -11,7 +13,7 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from src.agents.blue_team_case import add_case_evidence, answer_case, render_case_report
+from src.agents.blue_team_case import add_case_evidence, answer_case, memory_plugins_for_question, render_case_report
 from src.main import main
 from src.tools.capture_forensics import analyze_capture
 from src.tools.memory_forensics import parse_volatility
@@ -130,6 +132,162 @@ def test_ui_questions_distinguish_loaded_file_artifacts_and_sample_assessment():
     assert "no está incorporado" in answer_case(case, "Qué encontraste en otro.pcapng?").text
 
 
+def test_pcap_only_resolves_url_ip_and_script_questions():
+    output = io.BytesIO()
+    writer = dpkt.pcap.Writer(output)
+    request = b"GET /stage.vbs?token=do-not-leak HTTP/1.1\r\nHost: lab.example.test\r\nUser-Agent: FixtureAgent\r\n\r\n"
+    writer.writepkt(_frame(dpkt.tcp.TCP(sport=42500, dport=80, data=request)), ts=100)
+    case = (analyze_capture(output.getvalue(), "fixture.pcap"),)
+    url = answer_case(case, "¿Cuál fue la URL desde la que se descargó el malware en fixture.pcap?").text
+    assert "http://lab.example.test/stage.vbs" in url and "do-not-leak" not in url
+    ip = answer_case(case, "¿Qué IP estaba asociada a esa URL del malware en fixture.pcap?").text
+    assert ip.startswith("Direcciones IP observadas") and "10.0.0.2 · destino de /stage.vbs" in ip
+    payload = answer_case(case, "¿Qué payloads o scripts se observaron y cuál es el SHA-256?").text
+    assert "/stage.vbs" in payload and "SHA-256 del archivo completo" in payload
+    assert case[0].sha256 not in payload
+    stamp = answer_case(case, "¿Cuál es el compile timestamp de la cabecera PE?").text
+    assert "TimeDateStamp" in stamp and "/stage.vbs" in stamp and "FixtureAgent" not in stamp
+    missing_tool = answer_case(case, "¿Qué LOLBin ejecutó el script stage.vbs?").text
+    assert "Inspecciona el script" in missing_tool and "/stage.vbs" in missing_tool
+    dropped = answer_case(case, "¿Qué archivos dropped dejó el script stage.vbs?").text
+    assert "/stage.vbs" in dropped and "no confirma una escritura" in dropped
+    transfer = EvidenceBuilder("network", "writes.pcap", b"fixture")
+    transfer.add("smb_ack", "result.txt", "paquete 10, SMB2 WRITE confirmado")
+    dropped = answer_case((*case, transfer.finish()), "¿Qué archivos dropped se observaron?").text
+    assert "result.txt" in dropped and "paquete 10" in dropped
+
+
+@pytest.mark.parametrize("encoding", [
+    "base64", "hex", "embedded", "reverse_base64", "reverse_hex_chars", "reverse_hex_pairs", "delimited_hex",
+])
+def test_http_capture_reassembles_and_inspects_payload_without_export(encoding):
+    binary = bytearray(_pe())
+    struct.pack_into("<I", binary, 0x88, 1704067200)
+    binary = bytes(binary)
+    full_path = rb"C:\Windows\Microsoft.NET\Framework\v4.0.30319\InstallUtil.exe"
+    script = b'C:\\Windows\\System32\\mshta.exe\r\nSaveToFile("C:\\Temp\\report.dat")\r\n'
+    encoded = {
+        "base64": base64.b64encode(binary),
+        "hex": binary.hex().encode(),
+        "embedded": binary,
+        "reverse_base64": base64.b64encode(binary)[::-1],
+        "reverse_hex_chars": binary.hex().encode()[::-1],
+        "reverse_hex_pairs": binary[::-1].hex().encode(),
+        "delimited_hex": b"_".join(f"{byte:02X}".encode() for byte in binary),
+    }[encoding]
+    if encoding.startswith("reverse"):
+        path_literal = (b'"' + full_path[::-1] + b'"[::-1]' if encoding == "reverse_hex_chars"
+                        else b'"' + full_path[:-15] + b'" + "' + full_path[-15:] + b'"')
+        script = b'cmd.exe\r\n' + path_literal + b'\r\nSaveToFile("C:\\Temp\\report.dat")\r\n'
+        encoded = b'" + "'.join(encoded[offset:offset + 173] for offset in range(0, len(encoded), 173))
+    elif encoding == "delimited_hex":
+        encoded = b"\r\n\t512\r\n".join(encoded[offset:offset + 94] for offset in range(0, len(encoded), 94))
+        full_path = rb"C:\Windows\Microsoft.NET\Framework\v4.0.30319\RegSvcs.exe"
+        script = (b"cmd.exe\r\n"
+                  rb"$NA = 'C:\W#######indow############s\Mi####cr'-replace '#',''" b"\r\n"
+                  rb"$NB = $NA + 'osof#####t.NET\Fra###mework\v4.0.303###19\R##egSvc#####s.exe'-replace '#',''" b"\r\n"
+                  rb'SaveToFile("C:\Temp\report.dat")' b"\r\n")
+    body = script + b'\n"' + encoded + b'"'
+    if encoding == "hex":
+        response = (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    + f"{len(body):x}".encode() + b"\r\n" + body + b"\r\n0\r\n\r\n")
+    else:
+        header = b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n"
+        response = header + body
+    output = io.BytesIO()
+    writer = dpkt.pcap.Writer(output)
+    client, server = b"\x0a\x00\x00\x02", b"\x08\x08\x08\x08"
+    writer.writepkt(_frame(dpkt.tcp.TCP(sport=42500, dport=80, data=b"GET /xlm.txt HTTP/1.1\r\nHost: lab.test\r\n\r\n"),
+                           client, server), ts=100)
+    for index, start in enumerate(range(0, len(response), 512)):
+        writer.writepkt(_frame(dpkt.tcp.TCP(sport=80, dport=42500, seq=500 + start, flags=dpkt.tcp.TH_ACK,
+                                           data=response[start:start + 512]), server, client), ts=101 + index)
+    item = analyze_capture(output.getvalue(), "fixture.pcap")
+    case = (item,)
+    digest = answer_case(case, "¿Cuál es el SHA-256 del ejecutable secundario en fixture.pcap?").text
+    assert sha256(binary).hexdigest() in digest and sha256(body).hexdigest() in digest
+    assert "flujo TCP local" in digest and "paquetes 2–" in digest and "/xlm.txt" in digest
+    timestamp = answer_case(case, "¿Cuál es el compile timestamp de la cabecera PE?").text
+    assert "2024-01-01 00:00 UTC" in timestamp
+    lolbin = answer_case(case, "¿Cuál es la ruta completa del LOLBin?").text
+    expected_path = full_path.decode() if encoding.startswith("reverse") or encoding == "delimited_hex" else r"C:\Windows\System32\mshta.exe"
+    assert lolbin.splitlines()[1].startswith(f"- {expected_path}")
+    if encoding.startswith("reverse"):
+        assert "invertido" in digest and "concatenación de literales" in digest
+    if encoding == "delimited_hex":
+        assert "hexadecimal delimitado" in digest and "-replace literal de PowerShell" in lolbin
+    assert r"C:\Temp\report.dat" in answer_case(case, "¿Qué archivos dropped aparecieron?").text
+    assert script.decode().strip() not in repr(item)
+
+
+def test_pcap_only_http_artifacts_populate_report_and_detection():
+    binary = _pe()
+    pe_hash = sha256(binary).hexdigest()
+    body_hash = sha256(b"fixture HTTP body").hexdigest()
+    evidence = EvidenceBuilder("network", "fixture.pcap", b"capture")
+    scope = (f"paquete 10 → paquetes 11–15, flujo TCP local 0, trama final 15, HTTP GET / 200: "
+             f"1800 bytes capturados · SHA-256 {body_hash}")
+    evidence.add("http_body_review", "/mdm.jpg", scope)
+    evidence.add("http_exchange", "/xlm.txt", scope.replace("paquete 10", "paquete 8"))
+    evidence.add("http_host", "madmrx.duckdns.org", "paquete 10, HTTP")
+    evidence.add("http_peer", "45.126.209.4", "paquete 10, HTTP")
+    evidence.add("http_host", "unrelated.example.test", "paquete 100, HTTP")
+    evidence.add("http_peer", "8.8.8.8", "paquete 100, HTTP")
+    evidence.add("http_header_exchange", "/mdm.jpg", "TShark trama 15, tcp.stream == 1, solicitud 10, HTTP 200")
+    ref = f"/mdm.jpg · {scope} · hexadecimal delimitado · 1024 bytes"
+    evidence.add("http_pe_sha256", pe_hash, ref)
+    evidence.add("http_pe_timestamp", "2024-01-01 00:00 UTC", ref)
+    evidence.add("http_lolbin", r"C:\Windows\Microsoft.NET\Framework\v4.0.30319\RegSvcs.exe", ref)
+    evidence.add("http_lolbin", "powershell.exe", ref)
+    for extension in ("ps1", "bat", "vbs"):
+        evidence.add("http_drop_candidate", rf"C:\Users\Public\Conted.{extension}", ref, certainty="inferred")
+    report = render_case_report((evidence.finish(),))
+    executive = report.split("## 2.", 1)[0]
+    assert all(value in executive for value in ("Artefactos y cargas extraídas de red", pe_hash, body_hash,
+                                                "1024 bytes", "2024-01-01 00:00 UTC", "tcp.stream == 1",
+                                                "paquetes 11–15", "RegSvcs.exe", "Conted.ps1", "Observado", "Inferido"))
+    framework = report.split("## 4.", 1)[1].split("## 5.", 1)[0]
+    hashes = next(line for line in framework.splitlines() if line.startswith("- Hashes ·"))
+    assert pe_hash in hashes and body_hash in hashes
+    assert all(value in framework for value in ("T1105", "T1059.001", "T1218.009", "Delivery", "/xlm.txt", "/mdm.jpg",
+                                                "RegSvcs.exe", "Conted.ps1", "Conted.bat", "Conted.vbs"))
+    infrastructure = next(line for line in framework.splitlines() if line.startswith("- Infrastructure"))
+    assert "45.126.209.4" in infrastructure and "madmrx.duckdns.org" in infrastructure and "8.8.8.8" not in infrastructure
+    detections = report.split("## 5.", 1)[1].split("## 6.", 1)[0]
+    assert f'hash.sha256(0, filesize) == "{pe_hash}"' in detections
+    assert all(value in detections for value in ('EventCode=1 (', 'EventCode=11 (', 'EventCode=3 (', 'EventCode=22 (',
+                                                 '*conted.ps1', '*conted.bat', '*conted.vbs', '*regsvcs.exe',
+                                                 'DestinationIp="45.126.209.4"', 'QueryName="madmrx.duckdns.org"',
+                                                 'TargetFilename|endswith', 'Image|endswith'))
+    assert r"\users\public\conted.ps1" in detections
+
+
+def test_http_truncated_body_reports_hash_and_limits_without_pe_attribution():
+    output = io.BytesIO()
+    writer = dpkt.pcap.Writer(output)
+    client, server = b"\x0a\x00\x00\x02", b"\x08\x08\x08\x08"
+    writer.writepkt(_frame(dpkt.tcp.TCP(sport=42500, dport=80, data=b"GET /mdm.jpg HTTP/1.1\r\n\r\n"),
+                           client, server), ts=100)
+    partial = _pe()[:128]
+    writer.writepkt(_frame(dpkt.tcp.TCP(sport=80, dport=42500, seq=500,
+                                       data=b"HTTP/1.1 200 OK\r\nContent-Length: 1024\r\n\r\n" + partial),
+                           server, client), ts=101)
+    case = (analyze_capture(output.getvalue(), "fixture.pcap"),)
+    answer = answer_case(case, "¿Cuál es el SHA-256 del payload en mdm.jpg?").text
+    assert "respuesta incompleta" in answer and "128 bytes capturados" in answer
+    assert sha256(partial).hexdigest() in answer and "No se validó un PE completo" in answer
+
+
+def test_reports_observed_pe_timestamp_and_lolbin_names():
+    data = bytearray(_pe())
+    struct.pack_into("<I", data, 0x88, 1704067200)
+    sample = analyze_sample(bytes(data) + b"\x00C:\\Windows\\System32\\mshta.exe\x00", "fixture.exe")
+    stamp = answer_case((sample,), "¿Cuál es el creation time declarado en la cabecera PE de fixture.exe?").text
+    assert "2024-01-01T00:00:00+00:00" in stamp and "no verifica la fecha" in stamp
+    lolbin = answer_case((sample,), "¿Qué LOLBin se observó en fixture.exe?").text
+    assert "mshta.exe" in lolbin and "no verifica que se ejecutaran" in lolbin
+
+
 def test_spanish_compound_questions_route_before_the_named_artifact():
     source = EvidenceBuilder("network", "capture.pcapng", b"fixture")
     for kind, value, reference in (
@@ -191,6 +349,57 @@ def test_memory_field_mode_and_followup():
     assert answer_case(case, "ruta de disco PID 340").text.startswith("C:\\ProgramData\\Worker.EXE\n")
     report = answer_case(case, "informe forense").text
     assert "### Memoria" in report and "0xFFFFF800ABCD0000" in report
+
+
+def test_memory_field_prioritizes_artifacts_and_keeps_row_provenance():
+    boot = [{"PID": pid, "Args": r"C:\Windows\System32\svchost.exe -k"} for pid in range(300, 320)]
+    cmd = _memory("cmdline", [*boot, {"PID": 5132, "Args": r"C:\ProgramData\Worker.exe --listen 4443"}])
+    services = _memory("svcscan", [
+        {"Name": "System", "Binary": r"C:\Windows\System32\System.exe"},
+        {"Name": "Web", "Binary": r"C:\inetpub\Web.exe"},
+        {"Name": "WorkerAgent", "Binary": r"C:\ProgramData\Worker.exe"},
+    ])
+    files = _memory("filescan", [{"Name": r"C:\ProgramData\Worker.exe", "Offset": "0x4120"}])
+    net = _memory("netscan", [
+        {"PID": 434, "Owner": "Other.exe", "ForeignAddr": "8.8.8.8", "ForeignPort": 443},
+        {"PID": 5132, "Owner": "Worker.exe", "ForeignAddr": "8.8.4.4", "ForeignPort": 4443},
+    ])
+    case = (cmd, services, files, net)
+    result = answer_case(case, "¿Qué línea de comando tuvo Worker.exe en windows.cmdline?", mode="field").text
+    assert result.startswith(r"C:\ProgramData\Worker.exe --listen 4443")
+    assert f"Confirmado por evidencia · Memoria · cmdline.json · SHA-256 {cmd.sha256[:12]}… · windows.cmdline, fila 21, PID 5132" in result
+    assert "svchost" not in result
+    outside = answer_case(case, "Lista los ejecutables fuera de System32 o inetpub en memoria relacionados con la shell.").text
+    assert "Worker.exe" in outside and "windows.filescan" in outside and "windows.svcscan" in outside
+    assert "System.exe" not in outside and "Web.exe" not in outside
+    endpoints = answer_case(case, "¿Qué conexiones al puerto 4443 aparecen en memoria?").text
+    assert "[8.8.4.4]:4443" in endpoints and "Worker.exe (PID 5132)" in endpoints and "Other.exe" not in endpoints
+
+
+@pytest.mark.parametrize("other_sockets", [False, True])
+def test_memory_compound_pid_keeps_process_and_reports_missing_sockets(other_sockets):
+    tree = _memory("pstree", [{"PID": 900, "ImageFileName": "Worker.exe", "Path": r"C:\Data\Worker.exe"}])
+    processes = _memory("pslist", [{"PID": 900, "ImageFileName": "Worker.exe"}])
+    commands = _memory("cmdline", [{"PID": 901, "Args": r"C:\Other.exe"}])
+    network = _memory("netscan", [{"PID": 901, "Owner": "Other.exe", "ForeignAddr": "8.8.8.8", "ForeignPort": 443}])
+    case = (tree, processes, commands, network) if other_sockets else (tree, processes, commands)
+    answer = answer_case(case,
+                         "¿Qué encontró windows.cmdline, windows.pstree y windows.netscan para el PID 900 y sus conexiones?")
+    assert r"C:\Data\Worker.exe" in answer.text and "windows.pslist, fila 1, PID 900" in answer.text
+    assert "windows.netscan no aportó sockets observables para el PID 900" in answer.text
+    assert "Other.exe" not in answer.text and answer.focus_pid == "900"
+
+
+@pytest.mark.parametrize("shell", ["reverse shell", "shell inversa"])
+def test_memory_shell_question_returns_rows_without_attributing_shell(shell):
+    tree = _memory("pstree", [{"PID": 900, "ImageFileName": "Worker.exe"}])
+    network = _memory("netscan", [{"PID": 900, "Owner": "Worker.exe", "ForeignAddr": "8.8.4.4", "ForeignPort": 4443}])
+    question = f"¿Qué proceso manejaba el tráfico saliente de la {shell} según la memoria?"
+    assert memory_plugins_for_question(question, "field") == ("netscan", "pstree")
+    answer = answer_case((tree, network), question)
+    assert "Worker.exe (PID 900)" in answer.text and "[8.8.4.4]:4443" in answer.text
+    assert "windows.pstree" in answer.text and "windows.netscan" in answer.text
+    assert "queda sin confirmar" in answer.text
 
 
 def test_sample_field_mode_static_pe_and_local_yara():
@@ -394,6 +603,47 @@ def test_cross_source_report_and_cli(tmp_path, capsys):
     assert capsys.readouterr().out.startswith(r"\\Server01\Cases$")
 
 
+def test_report_prioritizes_memory_by_plugin_and_correlates_without_mixing_indicators():
+    capture = EvidenceBuilder("network", "capture.pcapng", b"capture")
+    capture.add("callback_port", "4443", "paquetes 3573 y 3585", certainty="inferred")
+    capture.add("flow", "[10.0.2.15]:49100 → [10.0.2.4]:4443 TCP", "paquete 3585")
+    capture.add("scan_source", "10.0.2.4", "paquete 74", certainty="inferred")
+    for host in ("10.0.2.4", "2001:db8::22", "WATCH.EXAMPLE.TEST."):
+        capture.add("http_host", host, "paquete 22")
+    sample = EvidenceBuilder("sample", "updatenow.exe", b"sample")
+    sample.add("packer", "UPX", "sección UPX1", certainty="inferred")
+    startup = r"C:\Users\Analyst\Start Menu\Programs\Startup\update.exe"
+    routine = [{"PID": pid, "ImageFileName": f"Boot{pid}.exe", "Path": r"C:\Windows\System32\boot.exe"}
+               for pid in range(300, 350)]
+    tree = _memory("pstree", [*routine, {"PID": 900, "PPID": 120, "ImageFileName": "updatenow.exe",
+                                       "Path": r"C:\ProgramData\updatenow.exe"}])
+    net = _memory("netscan", [{"PID": 900, "Owner": "updatenow.exe", "ForeignAddr": "10.0.2.4",
+                              "ForeignPort": 4443, "Created": "2025-01-01T00:00:00+00:00"}])
+    commands = _memory("cmdline", [
+        *({"PID": row["PID"], "Args": row["Path"]} for row in routine),
+        {"PID": 900, "Args": r"C:\ProgramData\updatenow.exe --worker"},
+    ])
+    processes = _memory("pslist", [*routine, {"PID": 900, "ImageFileName": "updatenow.exe"}])
+    files = _memory("filescan", [{"Name": row["Path"]} for row in routine] + [{"Name": startup}])
+    services = _memory("svcscan", [{"Name": "Worker", "Binary": r"C:\ProgramData\updatenow.exe", "PID": 900}])
+    report = render_case_report((capture.finish(), sample.finish(), tree, net, commands, processes, files, services))
+    executive, remaining = report.split("## 2.", 1)
+    technical, remaining = remaining.split("## 3.", 1)
+    assert "Evidencia de memoria destacada" in executive and "2025-01-01T00:00:00+00:00" in executive
+    assert any(all(term in line for term in ("socket", "10.0.2.4", "4443", "windows.netscan", "PID 900"))
+               for line in technical.splitlines())
+    assert "Start Menu" in technical and "update.exe" in technical and "--worker" in technical
+    assert "Observado" in technical and "PID 900" in technical and "ppid 120" in technical
+    for plugin in ("netscan", "pstree", "pslist", "cmdline", "filescan", "svcscan"):
+        assert f"windows.{plugin}, fila" in technical
+    assert "Puerto 4443 compartido entre Memoria y Red" in remaining
+    assert "Nombre updatenow.exe en Memoria y Muestra" in remaining and "sin identidad binaria verificada" in remaining
+    domains = next(line for line in report.splitlines() if line.startswith("- Dominios ·"))
+    ttp = next(line for line in report.splitlines() if line.startswith("- TTP ·"))
+    assert domains == "- Dominios · watch.example.test"
+    assert "10.0.2.4" not in ttp and "T1046" in ttp and "T1027.002" in ttp
+
+
 def test_streamlit_case_chat_retains_focus_and_can_clear():
     path = Path(__file__).resolve().parents[1] / "src" / "ui" / "app.py"
     app = AppTest.from_file(str(path), default_timeout=20).run()
@@ -481,9 +731,9 @@ def test_memory_dump_uses_offline_allowlisted_plugins(tmp_path, monkeypatch):
         return SimpleNamespace(returncode=1)
 
     monkeypatch.setattr("src.tools.memory_forensics.subprocess.run", run)
-    image = analyze_memory_dump(path, cache_dir=tmp_path / "cache")
+    image = analyze_memory_dump(path, plugins=("info", "pstree", "netscan", "svcscan"), cache_dir=tmp_path / "cache")
     assert image.disk_backed and answer_case((image,), "kernel base").text.startswith("0xdeadbeef")
-    assert "símbolos locales" in answer_case((image,), "PID").text
+    assert "código 1" in answer_case((image,), "PID").text
     cached = analyze_memory_dump(path, plugins=("info",), cache_dir=tmp_path / "cache")
     assert called.count("windows.info.Info") == 1
     assert "caché local" in cached.limitations[0]
@@ -496,9 +746,58 @@ def test_raw_memory_root_and_text_exports(tmp_path):
     image.write_bytes(b"dump")
     with pytest.raises(ForensicInputError, match="carpeta"):
         register_memory_dump(image, root=allowed)
-    result = parse_volatility(r"Offset\tName".replace("\\t", "\t").encode()
-                              + b"\n0x4200\tC:\\Data\\Service.exe\n", "filescan.txt", "filescan")
+    result = parse_volatility(b"Offset\tName\n0x4200\tC:\\Data\\Service.exe\n", "exportacion.tsv")
     assert any(fact.value == r"C:\Data\Service.exe" for fact in result.observations)
+    assert r"C:\Data\Service.exe" in answer_case((result,), "¿Qué archivos aparecen en el volcado?").text
+    network = parse_volatility(b'[{"PID":340,"ForeignAddr":"8.8.8.8","ForeignPort":443}]', "evidencia.json")
+    assert "[8.8.8.8]:443" in answer_case((network,), "¿Qué conexiones observaste en memoria?").text
+    with pytest.raises(ForensicInputError, match="identificar el plugin"):
+        parse_volatility(b'[{"Irrelevant":"value"}]', "evidencia.json")
+
+
+def test_plugins_follow_question_or_report():
+    assert memory_plugins_for_question("", "auto") == ()
+    assert memory_plugins_for_question("¿Qué archivos aparecen en el volcado?", "field") == ("filescan",)
+    assert memory_plugins_for_question("¿Qué argumentos se usaron?", "field") == ("cmdline",)
+    assert memory_plugins_for_question("¿Qué módulos del kernel se cargaron?", "field") == ("info", "modules")
+    assert memory_plugins_for_question("", "report") == ("info", "pstree", "netscan", "svcscan", "pslist", "cmdline", "filescan")
+    assert "filescan" in memory_plugins_for_question("Informe sobre archivos en el volcado", "auto")
+
+
+@pytest.mark.parametrize(("failure", "diagnostic"), [
+    ("symbols", "DFIR_SYMBOLS_DIR"),
+    ("backend", "código 4"),
+    ("format", "capa de memoria válida"),
+    ("timeout", "superó su plazo de 60 segundos"),
+    ("unavailable", "Volatility 3 no está disponible"),
+    ("empty", "no produjo filas"),
+])
+def test_memory_failure_is_attributed_and_visible_in_field_and_report(tmp_path, monkeypatch, failure, diagnostic):
+    from types import SimpleNamespace
+    image = tmp_path / "fixture.mem"
+    image.write_bytes(b"fixture")
+    command = () if failure == "unavailable" else ("wsl.exe", "--distribution", "kali-linux", "--exec", "/usr/bin/vol")
+    monkeypatch.setattr("src.tools.memory_forensics.forensic_tool", lambda *args, **kwargs: command)
+    monkeypatch.setattr("src.tools.memory_forensics.backend_path", lambda command, path: str(path))
+
+    def run(argv, **kwargs):
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        if failure == "empty":
+            kwargs["stdout"].write(b"[]")
+            return SimpleNamespace(returncode=0)
+        if failure in {"symbols", "format"}:
+            label = b"symbol_table_name" if failure == "symbols" else b"layer_name"
+            kwargs["stderr"].write(b"Unsatisfied requirement: " + label + b" private-backend-output")
+        return SimpleNamespace(returncode=4)
+
+    monkeypatch.setattr("src.tools.memory_forensics.subprocess.run", run)
+    evidence = analyze_memory_dump(image, cache_dir=tmp_path / "cache")
+    assert not evidence.observations
+    report = render_case_report((evidence,))
+    assert diagnostic in report and "JSON/TSV" in report and "WSL · Kali" in report
+    assert "Análisis de memoria sin observaciones" in report and "private-backend-output" not in report
+    assert diagnostic in answer_case((evidence,), "base del kernel").text
 
 
 def test_smb_payload_is_fingerprinted_and_ack_requires_matching_message():
@@ -552,10 +851,43 @@ def test_streamlit_registers_local_dump_and_runs_only_requested_plugin(tmp_path,
     app.text_input(key="dfir_dump_path_0").set_value(str(image))
     next(button for button in app.button if button.label == "Incorporar archivos").click().run()
     assert not app.exception and app.session_state["dfir_disk"].path == image
-    app.selectbox(key="dfir_mode").set_value("report").run()
-    assert any("fixture.mem" in item.value for item in app.markdown)
-    assert not calls
+    assert calls == [("info",)]
+    assert not app.multiselect and all(item.label != "Plugin de memoria" for item in app.selectbox)
     app.selectbox(key="dfir_mode").set_value("field").run()
     app.chat_input(key="dfir_question").set_value("base del kernel").run()
     assert not app.exception and calls == [("info",)]
     assert app.session_state["dfir_history"][-1][1].text.startswith("0xabc")
+    app.chat_input(key="dfir_question").set_value("¿Qué conexiones observaste en memoria?").run()
+    assert calls[-1] == ("netscan",)
+    app.button(key="dfir_prepare_report").click().run()
+    report_plugins = ("pstree", "svcscan", "pslist", "cmdline", "filescan")
+    assert app.selectbox(key="dfir_mode").value == "report" and calls[-1] == report_plugins
+    assert any("fixture.mem" in item.value for item in app.markdown)
+    app.run()
+    assert not app.exception and calls == [("info",), ("netscan",), report_plugins]
+
+
+def test_streamlit_keeps_memory_diagnostic_in_download_with_zero_observations(tmp_path, monkeypatch):
+    image = tmp_path / "fixture.mem"
+    image.write_bytes(b"fixture")
+    monkeypatch.setenv("DFIR_LOCAL_ROOT", str(tmp_path))
+    note = "windows.info.Info · Local. Faltan símbolos compatibles. Configura DFIR_SYMBOLS_DIR o aporta JSON/TSV."
+    monkeypatch.setattr("src.ui.dfir.analyze_memory_dump", lambda dump, **kwargs: dump.evidence(notes=(note,)))
+    original_download = st.download_button
+    downloads = {}
+
+    def record(label, data, file_name, mime, *, key=None):
+        downloads[key] = data
+        return original_download(label, data, file_name, mime, key=key)
+
+    monkeypatch.setattr(st, "download_button", record)
+    app = AppTest.from_file(Path(__file__).resolve().parents[1] / "src" / "ui" / "app.py", default_timeout=20).run()
+    app.text_input(key="dfir_dump_path_0").set_value(str(image))
+    next(button for button in app.button if button.label == "Incorporar archivos").click().run()
+    assert not app.exception
+    assert any("no produjo observaciones" in item.value for item in app.warning)
+    assert any(note == item.value for item in app.text)
+    assert "dfir_active_report" not in downloads
+    app.button(key="dfir_prepare_report").click().run()
+    assert note in downloads["dfir_active_report"]
+    assert not app.session_state["dfir_sources"][0].observations

@@ -2,8 +2,11 @@
 
 import re
 import struct
+import zlib
 from collections import defaultdict, deque
 from hashlib import sha256
+
+from src.tools.http_payloads import MAX_INSPECT_BYTES, inspect_http_payload
 
 
 def describe_bytes(data: bytes) -> str:
@@ -94,7 +97,13 @@ class Transfers:
                         evidence.add("smb_read", name, f"{previous} → {reference}, SMB2 READ offset {position}: {description}",
                                      timestamp=timestamp)
 
-    def http(self, payload, flow, reference, timestamp, evidence):
+    def flush_http(self, payload, flow, reference, timestamp, evidence, *, clean_close=False):
+        header = payload.partition(b"\r\n\r\n")[0]
+        if re.match(rb"HTTP/1\.[01] [2-5][0-9]{2}(?: |$)", header):
+            delimited = re.search(rb"(?im)^(?:content-length|transfer-encoding):", header)
+            self.http(payload, flow, reference, timestamp, evidence, complete=clean_close and not delimited)
+
+    def http(self, payload, flow, reference, timestamp, evidence, *, complete=True):
         header, _, body = payload.partition(b"\r\n\r\n")
         start = header.split(b"\r\n", 1)[0]
         if match := re.fullmatch(rb"([A-Z]+) (/[^ \r\n]*) HTTP/1\.[01]", start):
@@ -110,14 +119,63 @@ class Transfers:
         status = re.match(rb"HTTP/1\.[01] ([1-5][0-9]{2})(?: |$)", start)
         if not status or status[1].startswith(b"1"):
             return
+        partial_content = status[1] == b"206" or bool(re.search(rb"(?im)^content-range:", header))
         s, d, sport, dport = flow
         waiting = self._http.get((d, s, dport, sport))
-        if not waiting:
-            return
-        target, request_ref, method = waiting.popleft()
+        target, request_ref, method = waiting.popleft() if waiting else ("Respuesta HTTP sin ruta correlacionada", "", "HTTP")
         media = re.search(rb"(?im)^content-type:[ \t]*([a-z0-9.+/-]+)", header)
         media_text = f", Content-Type {media[1].decode('ascii')}" if media else ""
+        framing = bool(re.search(rb"(?im)^transfer-encoding:[^\r\n]*\bchunked\b", header))
+        if body and framing and complete:
+            chunks = bytearray()
+            offset = 0
+            while True:
+                end = body.find(b"\r\n", offset)
+                token = body[offset:end].split(b";", 1)[0].strip() if end >= 0 else b""
+                if not re.fullmatch(rb"[0-9a-fA-F]{1,8}", token):
+                    return
+                size = int(token, 16)
+                offset = end + 2
+                if not size:
+                    break
+                if body[offset + size:offset + size + 2] != b"\r\n":
+                    return
+                chunks.extend(body[offset:offset + size])
+                offset += size + 2
+            body = bytes(chunks)
         detail = describe_bytes(body) if body and method != "HEAD" else "sin cuerpo visible"
-        evidence.add("http_exchange", target,
-                     f"{request_ref} → {reference}, HTTP {method} / {status[1].decode('ascii')}{media_text}: {detail}",
-                     timestamp=timestamp)
+        scope = f"{request_ref} → {reference}" if request_ref else reference
+        ref = f"{scope}, HTTP {method} / {status[1].decode('ascii')}{media_text}: {detail}"
+        if not complete:
+            ref += " · respuesta incompleta (truncamiento, hueco TCP o límite de reensamblado)"
+        elif partial_content:
+            ref += " · respuesta de rango parcial; la huella corresponde solo al rango capturado"
+        inspection, inspection_ref = body, ref
+        encoding = re.search(rb"(?im)^content-encoding:[ \t]*([^\r\n]+)", header)
+        if body and complete and not partial_content and encoding:
+            coding = encoding[1].strip().lower()
+            if coding in {b"gzip", b"deflate"}:
+                try:
+                    decoder = zlib.decompressobj(31 if coding == b"gzip" else zlib.MAX_WBITS)
+                    inspection = decoder.decompress(body, MAX_INSPECT_BYTES + 1)
+                    if not decoder.eof or len(inspection) > MAX_INSPECT_BYTES or decoder.unused_data:
+                        inspection = b""
+                except zlib.error:
+                    inspection = b""
+                if inspection:
+                    inspection_ref = f"{ref} · Content-Encoding {coding.decode('ascii')} decodificado"
+                else:
+                    ref += " · compresión inválida o fuera del límite de inspección"
+            elif coding != b"identity":
+                inspection = b""
+                ref += " · Content-Encoding sin decodificador admitido"
+        evidence.add("http_exchange", target, ref, timestamp=timestamp)
+        if body and method != "HEAD":
+            evidence.add("http_body_review", target, ref, timestamp=timestamp)
+            if complete and not partial_content and status[1].startswith(b"2"):
+                inspect_http_payload(inspection, target, inspection_ref, timestamp, evidence)
+
+    def is_head_response(self, flow):
+        s, d, sport, dport = flow
+        waiting = self._http.get((d, s, dport, sport))
+        return bool(waiting and waiting[0][2] == "HEAD")

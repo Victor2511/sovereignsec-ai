@@ -27,7 +27,7 @@ En Streamlit puedes editar los escenarios sintéticos de SovereignSec AI, Caudal
 
 ## Núcleo de privacidad e inferencia
 
-`load_profile()` toma `PROFILE` del entorno del proceso o de `.env` y usa `lite` cuando la variable está ausente. Los parámetros de ambos perfiles se definen en `config/profiles.yaml`.
+`load_profile()` toma `PROFILE` del entorno del proceso o de `.env` y usa `full` cuando la variable está ausente. Los parámetros de ambos perfiles se definen en `config/profiles.yaml`.
 
 ```python
 from src.privacy.aegisdoc import AegisDoc
@@ -71,7 +71,7 @@ python -m src.main dfir --pcap red.pcapng --volatility netscan=netscan.json --sa
 
 El caso acepta hasta 12 archivos. En Streamlit, usa **Ruta local de un volcado .mem grande** para abrir el original desde disco sin pasar por el límite de subida de 25 MiB. Inicia el servidor en `127.0.0.1` como en el ejemplo de este README, o configura `DFIR_LOCAL_ROOT` con la carpeta que el servidor puede leer. Desde Windows puedes usar una ruta de unidad o su equivalente `/mnt/c/...`. Las rutas nativas de Kali se resuelven mediante WSL cuando está disponible.
 
-Volatility ejecuta plugins offline según la consulta. Elige **Plugins del volcado local** en la interfaz o repite `--memory-plugin` en la CLI para seleccionar plugins explícitamente. La caché `data/dfir_cache/` conserva observaciones filtradas por huella y plugin. Para una compilación de Windows que requiere símbolos, configura `DFIR_SYMBOLS_DIR` en Streamlit o usa `--memory-symbols` en la CLI. También se aceptan exportaciones JSON y TSV.
+Streamlit ejecuta `windows.info` al incorporar un volcado. Las preguntas y **Preparar informe forense** seleccionan los demás plugins offline. Puedes subir exportaciones JSON o TSV juntas y la interfaz identifica el plugin por las columnas o el nombre del archivo. En la CLI, `--memory-plugin` permite elegir plugins explícitamente. La caché `data/dfir_cache/` conserva observaciones filtradas por huella y plugin. Si faltan símbolos, configura `DFIR_SYMBOLS_DIR` en Streamlit o usa `--memory-symbols` en la CLI.
 
 Para capturas, el caso usa TShark cuando está disponible y complementa el resultado con el parser local. El límite de reconstrucción TCP es configurable de 0,5 a 4 MiB por mensaje mediante la interfaz o `--stream-mib`. Las respuestas sobre contenido citan bytes, huellas, confirmaciones y estados observados. La interfaz muestra el inventario de herramientas locales y de Kali en **Entorno de análisis**.
 
@@ -81,7 +81,7 @@ Para habilitar instalación automática, establece `DFIR_WSL_AUTO_INSTALL=1` en 
 
 Las consultas al inventario solo detectan instalaciones. La ingesta puede solicitar `tshark`, `tcpdump`, `binutils`, `volatility3`, `python3-yara` o `upx-ucl` según la capacidad que falta. El código vuelve a detectar el ejecutable después de APT. Si Kali, los permisos o el paquete faltan, conserva el análisis disponible y acepta exportaciones forenses. Los resultados y las limitaciones se muestran en Campo e Informe. [Repositorio de Kali](https://pkg.kali.org/)
 
-Para un volcado de 1 GiB o más, la CLI permite cinco minutos por plugin de forma predeterminada. Ajusta este plazo con `--memory-timeout` de 30 a 900 segundos o desde **Plugins del volcado local** en Streamlit. El volcado se lee desde disco y la caché conserva observaciones filtradas.
+Para un volcado de 1 GiB o más, la CLI permite cinco minutos por plugin de forma predeterminada. Ajusta este plazo con `--memory-timeout` de 30 a 900 segundos o desde **Opciones de memoria** en Streamlit. La ruta local permite analizar un volcado grande directamente desde disco.
 
 ```powershell
 python -m src.main dfir --pcap C:/casos/capture.pcapng --mode report

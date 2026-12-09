@@ -16,16 +16,15 @@ EXTERNAL_SETTINGS = {
 }
 
 
-def test_default_ollama_receives_redacted_text_and_lite_settings():
+def test_default_ollama_receives_redacted_text_and_full_settings():
     def handle(request):
         assert str(request.url) == "http://localhost:11434/api/generate"
         assert "Authorization" not in request.headers
         assert json.loads(request.content) == {
-            "model": "qwen2.5-coder:1.5b",
+            "model": "qwen3-coder:30b",
             "prompt": "Contacto: [REDACTED_EMAIL]",
             "stream": False,
-            "options": {"num_ctx": 4096},
-            "keep_alive": 0,
+            "options": {"num_ctx": 16384},
         }
         return httpx.Response(200, json={"response": "resultado"})
 

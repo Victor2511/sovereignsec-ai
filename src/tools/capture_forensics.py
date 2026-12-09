@@ -43,7 +43,7 @@ def _protocol_prefix(data: bytes, sport: int, dport: int) -> str:
     return ""
 
 
-def _message_length(data: bytes, protocol: str) -> int:
+def _message_length(data: bytes, protocol: str, *, head_response: bool = False) -> int:
     if protocol == "dns":
         return 2 + int.from_bytes(data[:2], "big") if len(data) >= 2 else 0
     if protocol == "smb":
@@ -55,7 +55,7 @@ def _message_length(data: bytes, protocol: str) -> int:
         return 0
     start = len(header) + 4
     status = _HTTP_STATUS.match(header)
-    if status and (status[1].startswith(b"1") or status[1] in (b"204", b"304")):
+    if status and (head_response or status[1].startswith(b"1") or status[1] in (b"204", b"304")):
         return start
     if re.search(rb"(?im)^transfer-encoding:[^\r\n]*\bchunked\b", header):
         offset = 0
@@ -83,21 +83,24 @@ def _message_length(data: bytes, protocol: str) -> int:
         return start + int(length[1])
     if not status and b"multipart/form-data" in header.lower():
         return len(data)
-    return start
+    return 0 if status else start
 
 
-def _tcp_messages(packet, flow, number, buffers, stream_bytes):
-    if packet.flags & dpkt.tcp.TH_SYN:
-        buffers.pop(flow, None)
+def _tcp_messages(packet, flow, number, buffers, stream_bytes, transfers, flush):
+    if packet.flags & dpkt.tcp.TH_SYN and (pending := buffers.pop(flow, None)):
+        flush(flow, pending[2], pending[3], pending[4], False)
     if not packet.data:
-        if packet.flags & (dpkt.tcp.TH_FIN | dpkt.tcp.TH_RST):
-            buffers.pop(flow, None)
+        if packet.flags & (dpkt.tcp.TH_FIN | dpkt.tcp.TH_RST) and (pending := buffers.pop(flow, None)):
+            clean_close = bool(packet.seq == pending[0] and packet.flags & dpkt.tcp.TH_FIN
+                               and not packet.flags & dpkt.tcp.TH_RST)
+            flush(flow, pending[2], pending[3], pending[4], clean_close)
         return
     previous = buffers.pop(flow, None)
     if previous and packet.seq != previous[0]:
         if packet.seq == previous[1]:
             buffers[flow] = previous
             return
+        flush(flow, previous[2], previous[3], previous[4], False)
         previous = None
     combined = (previous[2] if previous else b"") + packet.data
     data = combined[:stream_bytes]
@@ -106,7 +109,7 @@ def _tcp_messages(packet, flow, number, buffers, stream_bytes):
         protocol = _protocol_prefix(data, packet.sport, packet.dport)
         if not protocol:
             return
-        size = _message_length(data, protocol)
+        size = _message_length(data, protocol, head_response=protocol == "http" and transfers.is_head_response(flow))
         if not size or size > len(data):
             break
         yield protocol, data[:size], first_packet
@@ -114,9 +117,14 @@ def _tcp_messages(packet, flow, number, buffers, stream_bytes):
         first_packet = number
     if data and len(combined) <= stream_bytes and not packet.flags & (dpkt.tcp.TH_FIN | dpkt.tcp.TH_RST):
         if len(buffers) >= min(128, 16 * 1024 * 1024 // stream_bytes):
-            buffers.popitem(last=False)
+            evicted, pending = buffers.popitem(last=False)
+            flush(evicted, pending[2], pending[3], pending[4], False)
         buffers[flow] = ((packet.seq + len(packet.data)) & 0xFFFFFFFF, previous[1] if previous else packet.seq,
-                         data, first_packet)
+                         data, first_packet, number)
+    elif data:
+        clean_close = bool(len(combined) <= stream_bytes and packet.flags & dpkt.tcp.TH_FIN
+                           and not packet.flags & dpkt.tcp.TH_RST)
+        flush(flow, data, first_packet, number, clean_close)
 
 
 def _http(payload: bytes, doc: AegisDoc):
@@ -223,6 +231,16 @@ def analyze_capture(
     web_accesses = {}
     callbacks = {}
     transfers = Transfers()
+    stream_ids = {}
+
+    def http_reference(flow, first, last):
+        stream = stream_ids.setdefault(frozenset(((flow[0], flow[2]), (flow[1], flow[3]))), len(stream_ids))
+        frames = f"paquete {first}" if first == last else f"paquetes {first}–{last}"
+        return f"{frames}, flujo TCP local {stream}, trama final {last}"
+
+    def flush_http(flow, data, first, last, clean_close):
+        if data.startswith(b"HTTP/1."):
+            transfers.flush_http(data, flow, http_reference(flow, first, last), None, evidence, clean_close=clean_close)
     for number, (linktype, frame, _, timestamp) in enumerate(_frames(data), 1):
         if number > max_packets:
             evidence.limitations.append(f"Se examinaron los primeros {max_packets} paquetes.")
@@ -277,12 +295,18 @@ def analyze_capture(
                     evidence.add("reverse_port", flow[3],
                                  f"paquete {syns[flow]} (SYN) y {number} (indicio de shell), {endpoints}",
                                  certainty="inferred", timestamp=timestamp)
-            for protocol, payload, first in _tcp_messages(packet, direct, number, buffers, stream_bytes):
+            messages = _tcp_messages(packet, direct, number, buffers, stream_bytes, transfers, flush_http)
+            for index, (protocol, payload, first) in enumerate(messages, 1):
                 packet_ref = ref if first == number else f"paquetes {first}–{number}"
                 if protocol == "http":
-                    transfers.http(payload, direct, packet_ref, timestamp, evidence)
-                    for kind, value in _http(payload, doc):
-                        evidence.add(kind, value, f"{packet_ref}, HTTP", timestamp=timestamp)
+                    transfers.http(payload, direct, http_reference(direct, first, number), timestamp, evidence)
+                    fields = list(_http(payload, doc))
+                    message_ref = f"{packet_ref}, HTTP" + (f", mensaje {index}" if index > 1 else "")
+                    observed_fields = dict(fields)
+                    if "http_method" in observed_fields:
+                        evidence.add("http_peer", str(destination), message_ref, timestamp=timestamp)
+                    for kind, value in fields:
+                        evidence.add(kind, value, message_ref, timestamp=timestamp)
                         if kind == "http_path" and timestamp:
                             name = PureWindowsPath(unquote(value)).name.casefold()
                             if (source, destination, name) in file_requests:
@@ -313,6 +337,8 @@ def analyze_capture(
                 f"paquete {first} y siguientes, {len(ports)} puertos TCP SYN hacia {destination}",
                 certainty="inferred", timestamp=timestamp,
             )
+    for flow, pending in buffers.items():
+        flush_http(flow, pending[2], pending[3], pending[4], False)
     inspect_tshark(data, max_packets, evidence, progress=progress)
     evidence.limitations.append(
         f"Reconstrucción TCP contigua: hasta {stream_bytes // 1024} KiB pendientes por dirección. "

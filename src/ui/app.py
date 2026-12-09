@@ -152,7 +152,7 @@ def main() -> None:
     st.caption("v2.0 · Auditoría local de privacidad, infraestructura y eventos")
     with st.sidebar:
         st.header("Configuración")
-        profile = st.radio("Perfil", ("lite", "full"), horizontal=True)
+        profile = st.radio("Perfil", ("full", "lite"), horizontal=True)
         st.caption("Secuencial, un agente a la vez." if profile == "lite" else "Ejecución en paralelo con límite del perfil.")
         st.selectbox("Escenario de ejemplo", tuple(SCENARIOS), key="scenario", on_change=_load_scenario)
     audit, dfir = st.tabs(("Auditoría", "Caso Blue Team"))

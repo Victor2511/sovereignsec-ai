@@ -10,6 +10,7 @@ import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from ipaddress import ip_address
+from itertools import chain
 from pathlib import PureWindowsPath
 from pathlib import Path
 
@@ -20,7 +21,10 @@ from src.tools.dfir_native import _kali, backend_path, bounded_command, forensic
 from src.tools.pcap_ingestor import ForensicInputError, MAX_EVIDENCE_BYTES
 
 MEMORY_PLUGINS = ("info", "pslist", "pstree", "cmdline", "netscan", "dlllist", "malfind", "svcscan", "modules", "filescan")
-DEFAULT_DUMP_PLUGINS = ("info", "pstree", "netscan", "svcscan")
+DEFAULT_DUMP_PLUGINS = ("info", "pstree", "netscan", "svcscan", "pslist", "cmdline", "filescan")
+INITIAL_DUMP_PLUGINS = ("info",)
+_EXPORT_GUIDANCE = "También puedes aportar una exportación JSON/TSV del plugin."
+_SYMBOLS_GUIDANCE = "Configura DFIR_SYMBOLS_DIR o --memory-symbols con los símbolos de esa compilación de Windows."
 _FIELDS = {
     "pslist": {"process": ("ImageFileName", "Process"), "ppid": ("PPID",)},
     "pstree": {"process": ("ImageFileName", "Process"), "ppid": ("PPID",),
@@ -91,14 +95,49 @@ def _rows(data: bytes):
                 stack.append(iter(children))
 
 
+def _export_plugin(filename: str, row: dict) -> str:
+    columns = {str(key).lower() for key in row}
+    markers = (
+        ({"kernel base", "variable"}, "info"),
+        ({"foreignaddr", "remoteaddr", "foreignport", "remoteport"}, "netscan"),
+        ({"args", "commandline"}, "cmdline"),
+        ({"start vpn", "protection"}, "malfind"),
+        ({"binary", "binarypath", "servicename"}, "svcscan"),
+        ({"__children"}, "pstree"),
+    )
+    for keys, plugin in markers:
+        if columns & keys:
+            return plugin
+    named = next((plugin for plugin in MEMORY_PLUGINS
+                  if re.search(rf"(?<![a-z0-9]){plugin}(?![a-z0-9])", filename, re.I)), None)
+    if named:
+        return named
+    if "ppid" in columns:
+        return "pstree" if columns & {"path", "imagepath"} else "pslist"
+    if "base" in columns and "name" in columns:
+        return "dlllist" if "pid" in columns else "modules"
+    if any(key.startswith("offset") for key in columns) and columns & {"name", "filename", "path"}:
+        return "filescan"
+    raise ForensicInputError(
+        "No se pudo identificar el plugin de la exportación. Incluye su nombre en el archivo, por ejemplo windows.netscan.tsv."
+    )
+
+
 def parse_volatility(
-    data: bytes, filename: str, plugin: str, *, aegisdoc: AegisDoc | None = None,
+    data: bytes, filename: str, plugin: str | None = None, *, aegisdoc: AegisDoc | None = None,
 ) -> CaseEvidence:
+    evidence = EvidenceBuilder("memory", filename, data, aegisdoc)
+    rows = _rows(data)
+    if plugin is None:
+        first = next(rows, None)
+        if first is None:
+            raise ForensicInputError("La exportación de Volatility no contiene filas.")
+        plugin = _export_plugin(PureWindowsPath(filename).name, first)
+        rows = chain((first,), rows)
     if plugin not in MEMORY_PLUGINS:
         raise ForensicInputError("Plugin de Volatility no compatible.")
-    evidence = EvidenceBuilder("memory", filename, data, aegisdoc)
-    evidence.limitations.append(f"Fuente de memoria: exportación declarada de Volatility 3 windows.{plugin}.")
-    for number, row in enumerate(_rows(data), 1):
+    evidence.limitations.append(f"Fuente de memoria: exportación de Volatility 3 windows.{plugin}.")
+    for number, row in enumerate(rows, 1):
         if number > 5000:
             evidence.limitations.append("Se examinaron las primeras 5000 filas de la exportación.")
             break
@@ -146,6 +185,13 @@ _DUMP_PLUGINS = {
 }
 
 
+def memory_diagnostics(evidence: CaseEvidence) -> tuple[str, ...]:
+    if evidence.source != "memory" or not evidence.disk_backed:
+        return ()
+    return tuple(note for note in evidence.limitations if not note.startswith("Fuente de memoria:")
+                 and not note.endswith("resultados recuperados de la caché local."))
+
+
 @dataclass(frozen=True)
 class MemoryDump:
     path: Path
@@ -188,7 +234,7 @@ def register_memory_dump(path: str | Path, *, root: Path | None = None) -> Memor
 
 
 def analyze_memory_dump(
-    path: Path | MemoryDump, *, symbols: Path | None = None, plugins: tuple[str, ...] = DEFAULT_DUMP_PLUGINS,
+    path: Path | MemoryDump, *, symbols: Path | None = None, plugins: tuple[str, ...] = INITIAL_DUMP_PLUGINS,
     cache_dir: Path | None = None, progress=None, tool_progress=None, timeout: int | None = None,
 ) -> CaseEvidence:
     """Ejecuta plugins fijos sobre el archivo original y guarda solo observaciones filtradas."""
@@ -203,12 +249,16 @@ def analyze_memory_dump(
     if not 30 <= timeout <= 900:
         raise ForensicInputError("El plazo por plugin de memoria debe estar entre 30 y 900 segundos.")
     if symbols is not None:
-        symbols = resolve_local_path(symbols)
+        try:
+            symbols = resolve_local_path(symbols)
+        except OSError:
+            return dump.evidence(notes=(f"La ruta de símbolos no se pudo abrir. {_SYMBOLS_GUIDANCE} {_EXPORT_GUIDANCE}",))
         if not symbols.is_dir():
-            raise ForensicInputError("La ruta de símbolos debe ser un directorio local de confianza.")
+            return dump.evidence(notes=(f"La ruta de símbolos no es un directorio. {_SYMBOLS_GUIDANCE} {_EXPORT_GUIDANCE}",))
     observations, notes = [], []
     command = forensic_tool("volatility3", "vol3", "vol", progress=tool_progress)
     in_kali = is_kali_command(command)
+    backend = "WSL · Kali (kali-linux)" if in_kali else "Local"
     cache_dir = cache_dir if cache_dir is not None else PROJECT_ROOT / "data" / "dfir_cache"
     identity = hashlib.sha256(f"v1|{symbols}|{command}".encode()).hexdigest()[:16]
     with tempfile.TemporaryDirectory(prefix="sovereignsec-memory-") as scratch:
@@ -222,14 +272,18 @@ def analyze_memory_dump(
             try:
                 if cached.is_file() and cached.stat().st_size <= MAX_EVIDENCE_BYTES:
                     fields = json.loads(cached.read_text(encoding="utf-8"))
-                    observations.extend(Observation(**field) for field in fields)
-                    notes.append(f"{entry}: resultados recuperados de la caché local.")
-                    continue
+                    rows = tuple(Observation(**field) for field in fields)
+                    if rows:
+                        observations.extend(rows)
+                        notes.append(f"{entry}: resultados recuperados de la caché local.")
+                        continue
             except (OSError, ValueError, TypeError):
                 pass
             if not command:
-                notes.append(f"{entry} no entregó resultados. Instala Volatility o incorpora su exportación.")
+                notes.append(f"{entry} no entregó resultados. Volatility 3 no está disponible en Local ni en WSL · Kali. "
+                             f"Instala Volatility 3 en uno de esos entornos. {_EXPORT_GUIDANCE}")
                 continue
+            context = f"{entry} · {backend}"
             try:
                 bounded, host_timeout = bounded_command(command, timeout)
                 argv = [*bounded, "--offline", "--parallelism", "off", "--cache-path", backend_path(command, Path(scratch)),
@@ -241,19 +295,29 @@ def analyze_memory_dump(
                                          stdout=output, stderr=errors, shell=False, timeout=host_timeout)
                     output.seek(0)
                     data = output.read(MAX_EVIDENCE_BYTES + 1)
+                    errors.seek(0, os.SEEK_END)
                     errors.seek(max(0, errors.tell() - 32768))
                     diagnostic = errors.read(32768).lower() + data[:4096].lower()
                 if in_kali and run.returncode in {124, 137}:
                     raise subprocess.TimeoutExpired(entry, timeout)
                 if run.returncode:
                     if b"symbol_table_name" in diagnostic:
-                        notes.append(f"{entry} no entregó resultados. Volatility requiere símbolos locales "
-                                     "de la compilación de Windows del volcado.")
+                        notes.append(f"{context} no entregó resultados. Faltan símbolos compatibles de Windows. "
+                                     f"{_SYMBOLS_GUIDANCE} {_EXPORT_GUIDANCE}")
                         continue
-                    raise ForensicInputError("Plugin indisponible.")
+                    if any(marker in diagnostic for marker in (b"layer_name", b"unknown file format", b"invalid address")):
+                        notes.append(f"{context} no entregó resultados. Volatility no pudo abrir una capa de memoria válida. "
+                                     f"Comprueba que el volcado de Windows esté completo y que su formato sea compatible. {_EXPORT_GUIDANCE}")
+                    else:
+                        notes.append(f"{context} no entregó resultados. Volatility terminó con código {run.returncode}. "
+                                     f"Comprueba la instalación de ese backend y que el plugin esté disponible. {_EXPORT_GUIDANCE}")
+                    continue
+                if not data.strip() or data.strip() == b"[]":
+                    notes.append(f"{context} no produjo filas. Comprueba el alcance del volcado. {_EXPORT_GUIDANCE}")
+                    continue
                 parsed = parse_volatility(data, dump.name, plugin)
                 if not parsed.observations:
-                    notes.append(f"{entry} no produjo observaciones utilizables.")
+                    notes.append(f"{context} produjo filas sin observaciones utilizables. {_EXPORT_GUIDANCE}")
                 observations.extend(parsed.observations)
                 notes.extend(parsed.limitations)
                 if parsed.observations:
@@ -266,7 +330,9 @@ def analyze_memory_dump(
                     except OSError:
                         notes.append("La caché local no está disponible para escritura.")
             except subprocess.TimeoutExpired:
-                notes.append(f"{entry} superó su plazo de {timeout} segundos.")
+                notes.append(f"{context} superó su plazo de {timeout} segundos. Aumenta el plazo por plugin. {_EXPORT_GUIDANCE}")
+            except ForensicInputError as error:
+                notes.append(f"{context} no produjo una salida utilizable. {error} {_EXPORT_GUIDANCE}")
             except (ValueError, OSError, subprocess.SubprocessError):
-                notes.append(f"{entry} no entregó resultados. Revisa el formato y los símbolos locales compatibles.")
+                notes.append(f"{context} no entregó resultados. Revisa el acceso al volcado y el lanzador de Volatility 3. {_EXPORT_GUIDANCE}")
     return dump.evidence(observations, notes)

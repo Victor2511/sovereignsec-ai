@@ -50,7 +50,7 @@ def load_profile(
     environ: Mapping[str, str] | None = None,
 ) -> RuntimeProfile:
     settings = load_environment() if environ is None else environ
-    selected = name if name is not None else settings.get("PROFILE", "lite")
+    selected = name if name is not None else settings.get("PROFILE", "full")
     if selected not in ("full", "lite"):
         raise ValueError("PROFILE debe ser full o lite.")
 

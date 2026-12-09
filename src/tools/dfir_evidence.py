@@ -67,12 +67,15 @@ class EvidenceBuilder:
         if len(value) > 4096:
             return
         value = clean_text(self._doc, value, preserve_network_addresses=True)
-        per_transfer = kind in {"smb_ack", "smb_write", "smb_read", "http_exchange", "http_request_body", "smb_native"}
+        per_transfer = kind in {"smb_ack", "smb_write", "smb_read", "http_exchange", "http_request_body", "smb_native",
+                                "http_path", "http_host", "http_peer", "http_body_review", "http_pe_sha256",
+                                "http_pe_timestamp", "http_lolbin", "http_drop_candidate"}
         derived = reference.partition(" · ")[0] if reference.startswith("Copia descomprimida SHA-256 ") else ""
         key = (kind, value, pid or "", reference if per_transfer else derived)
         priority = kind in {"shell_banner", "reverse_port", "callback_port", "scan_source",
                             "http_user_agent", "http_tool", "unc_path", "smb_filename",
-                            "smb_write", "smb_ack", "smb_read", "http_exchange"}
+                            "smb_write", "smb_ack", "smb_read", "http_exchange", "http_body_review", "http_pe_sha256",
+                            "http_pe_timestamp", "http_lolbin", "http_drop_candidate"}
         if len(self._observations) >= (10000 if priority else 9500) and key not in self._observations:
             note = "La fuente alcanzó el límite de inventario; se reservaron plazas para indicios prioritarios."
             if note not in self.limitations:
