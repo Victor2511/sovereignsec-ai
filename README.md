@@ -91,6 +91,12 @@ python -m src.main dfir --sample C:/casos/muestra.exe --unpacked-sample C:/casos
 
 Para muestras, usa `pefile`, cadenas ASCII/UTF-16, hashes y reglas YARA locales. Cuando existe, se usa también `strings` para cadenas ASCII con offsets. El informe separa dominios compatibles con tráfico del sistema de los pivotes de investigación y exporta el inventario y el Markdown localmente.
 
+El análisis estático acepta ZIP y EML. Para un ZIP cifrado, usa el campo **Contraseña del ZIP** en Streamlit o `--sample archivo.zip --zip-password` en la CLI. El caso cita cabeceras declaradas, adjuntos, cargas recuperadas de regiones PE reconocibles y sus hashes. Las cadenas de creación de tareas, controladores y mensajes se presentan como indicios estáticos.
+
+La ingesta coteja automáticamente las huellas con el catálogo local versionado en `src/tools/sample_intelligence_catalog.json`. El catálogo contiene referencias públicas por hash y se usa también al incorporar un EML sin archivos complementarios. **Descargar huellas de muestras** exporta los indicadores observados, incluidos los de componentes recuperados. La cobertura de atribución depende de las fuentes disponibles en el catálogo y de los indicadores adicionales que se aporten.
+
+Para cotejar huellas con inteligencia conocida, adjunta un JSON en **Indicadores de inteligencia por hash** o usa `--sample-intel indicadores.json`. El JSON contiene una lista de objetos con `hash` (SHA-256 o SHA-1), `source` (URL HTTPS) y campos opcionales `family`, `actor`, `first_written` y `account`. Solo se muestran registros cuya huella coincide con bytes analizados y se conserva la fuente declarada. Para `account` se requiere además una coincidencia literal con offset en los bytes del componente.
+
 Pregunta «¿Qué cadenas relevantes aparecen en la muestra?» para ver FQDN, IP, URL sin parámetros, rutas, claves de registro e indicios de herramientas. El triaje de empaquetado distingue las importaciones del stub de las observaciones de una copia descomprimida. La entropía alta se registra como indicio, sin asignarle automáticamente una familia o un empaquetador.
 
 Para revisar importaciones, pregunta «¿Qué APIs aparecen en la tabla PE y cuáles son compatibles con el stub?». Para analizar una copia obtenida en el laboratorio, adjúntala a la muestra original en Streamlit o usa `--unpacked-sample copia.bin`. El caso registra la huella de cada archivo y la procedencia de sus observaciones.

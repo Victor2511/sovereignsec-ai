@@ -22,6 +22,7 @@ from src.tools.memory_forensics import (
 from src.tools.pcap_ingestor import ForensicInputError, MAX_EVIDENCE_BYTES
 from src.tools.reverse_exports import MAX_REVERSE_EXPORT_BYTES, REVERSE_TOOLS
 from src.tools.sample_forensics import MAX_YARA_BYTES, analyze_sample
+from src.tools.sample_intelligence import sample_hash_inventory
 
 
 def _clear_case() -> None:
@@ -111,6 +112,10 @@ def show_dfir_case(profile=None) -> None:
                 help="Se detecta el plugin por las columnas o el nombre del archivo, por ejemplo windows.netscan.tsv.",
             )
             sample = st.file_uploader("Muestra para análisis estático", key=f"dfir_sample_{generation}")
+            zip_password = st.text_input("Contraseña del ZIP (opcional)", type="password",
+                                         key=f"dfir_zip_password_{generation}")
+            intelligence = st.file_uploader("Indicadores de inteligencia por hash (JSON opcional)", type=["json"],
+                                            key=f"dfir_sample_intel_{generation}")
             copy = st.file_uploader("Copia descomprimida (opcional)", key=f"dfir_unpacked_{generation}")
             reverse_uploads = {
                 tool: st.file_uploader(f"Exportación JSON de {tool} (opcional)", type=["json"],
@@ -125,7 +130,7 @@ def show_dfir_case(profile=None) -> None:
                     raise ForensicInputError("Selecciona al menos un archivo de evidencia.")
                 if memory is not None and dump_path.strip():
                     raise ForensicInputError("Selecciona un volcado .mem por carga o por ruta local.")
-                if sample is None and (rules or copy or any(reverse_uploads.values())):
+                if sample is None and (rules or copy or intelligence or any(reverse_uploads.values())):
                     raise ForensicInputError("Adjunta la muestra original junto a sus archivos complementarios.")
                 with st.status("Extrayendo observaciones…") as status:
                     if capture is not None:
@@ -150,6 +155,8 @@ def show_dfir_case(profile=None) -> None:
                             unpacked_data=copy.read(MAX_EVIDENCE_BYTES + 1) if copy is not None else None,
                             unpacked_filename=copy.name if copy is not None else None,
                             reverse_exports=exports, native_upx=load_environment().get("DFIR_NATIVE_UPX") == "1",
+                            zip_password=zip_password or None,
+                            intelligence=intelligence.read(256 * 1024 + 1) if intelligence else None,
                             progress=status.write,
                         ))
                     if dump_path.strip():
@@ -214,6 +221,10 @@ def show_dfir_case(profile=None) -> None:
                 json.dumps([asdict(source) for source in case], ensure_ascii=False, indent=2),
                 "caso-blue-team.json", "application/json", key="dfir_inventory",
             )
+            if hashes := sample_hash_inventory(case):
+                st.download_button("Descargar huellas de muestras",
+                                   json.dumps(hashes, ensure_ascii=False, indent=2),
+                                   "huellas-blue-team.json", "application/json", key="dfir_sample_hashes")
             for item in case:
                 if item.source == "memory" and item.disk_backed and not item.observations:
                     st.warning(f"{item.name} · El análisis de memoria no produjo observaciones.")

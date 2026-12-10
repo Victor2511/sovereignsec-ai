@@ -5,6 +5,8 @@ import base64
 import json
 import struct
 import subprocess
+import zlib
+from email.message import EmailMessage
 from hashlib import sha256
 from pathlib import Path
 
@@ -91,6 +93,76 @@ _RULE = b"""rule FixtureFamily {
     condition:
       $a
 }"""
+
+
+def test_encrypted_email_and_compressed_sample_artifacts_populate_fields_and_report(monkeypatch, tmp_path):
+    from pyzipper import AESZipFile, WZ_AES
+
+    monkeypatch.setattr("src.tools.sample_forensics.native_strings", lambda *args, **kwargs: None)
+    payload = _pe() + (
+        b'\0schtasks /Create /TN "FixtureJob"\0fixture-driver.sys\0'
+        b'Disable your anti-virus software\0username=fixtureuser\0secondary.dat\0'
+        + "\0secondaccount\0".encode("utf-16-le")
+    )
+    attachment = _pe() + b"\0\0\0\0" + zlib.compress(payload)
+    message = EmailMessage()
+    message["From"] = "Example <analyst@sender.example.test>"
+    message["Subject"] = "Review"
+    message.set_content("Investigate the attachment.")
+    message.add_attachment(attachment, maintype="application", subtype="octet-stream", filename="review.pdf.exe")
+    zipped = io.BytesIO()
+    with AESZipFile(zipped, "w", encryption=WZ_AES) as archive:
+        archive.setpassword(b"test-password")
+        archive.writestr("message.eml", message.as_bytes())
+    digest = sha256(payload).hexdigest()
+    locked = analyze_sample(zipped.getvalue(), "evidence.zip", zip_password="wrong")
+    assert any("contraseña" in note for note in locked.limitations)
+    assert not any(f.kind == "mail_sender" for f in locked.observations)
+    intel = json.dumps([
+        {"hash": digest, "source": "https://cti.example.test/report", "family": "FixtureFamily",
+         "actor": "FixtureActor", "first_written": "secondary.dat"},
+        {"hash": digest, "source": "https://cti.example.test/report", "account": "secondaccount"},
+        {"hash": digest, "source": "https://cti.example.test/report", "account": "missing_account"},
+        {"hash": "a" * 64, "source": "https://cti.example.test/other", "family": "UnrelatedFamily"},
+    ]).encode()
+    catalog = tmp_path / "intel.json"
+    catalog.write_bytes(intel)
+    monkeypatch.setattr("src.tools.sample_intelligence._CATALOG", catalog)
+    sample = analyze_sample(zipped.getvalue(), "evidence.zip", zip_password="test-password")
+    case = (sample,)
+    expected = (
+        ("¿Cuál fue el remitente?", "analyst@sender.example.test"),
+        ("¿Qué familia de malware se encontró?", "FixtureFamily"),
+        ("¿Qué actor fue identificado?", "FixtureActor"),
+        ("¿Qué tareas programadas se identificaron y cuál es la sub-técnica MITRE?", "T1053.005"),
+        ("¿Qué controlador se identifica?", "fixture-driver.sys"),
+        ("¿Qué mensaje aparece en la consola?", "Disable your anti-virus software"),
+        ("¿Cuál es el nombre de usuario incrustado?", "fixtureuser"),
+        ("¿Qué archivos fueron dropped?", "secondary.dat"),
+        ("¿Qué técnica MITRE describe la corrupción del firmware?", "T1495"),
+        ("¿Qué sub-técnica MITRE describe los protocolos web de C2?", "T1071.001"),
+    )
+    for question, value in expected:
+        assert value in answer_case(case, question, mode="field").text, question
+    assert "literal utf-16-le cotejado en offset" in answer_case(case, "¿Qué username se observó?").text
+    assert "analyst@sender.example.test" in answer_case(case, "¿Cuál fue el remitente?", llm=object()).text
+    report = render_case_report(case)
+    assert all(value in report for value in (digest, "FixtureJob", "review.pdf.exe", "T1053.005", "4698", "YARA"))
+    assert "UnrelatedFamily" not in report
+    assert "missing_account" not in report
+    assert "test-password" not in report
+    mail_only = (analyze_sample(message.as_bytes(), "message.eml"),)
+    for question in (
+        "¿Cuál es el nombre del primer archivo arrojado por el ransomware?",
+        "Tras la ejecución, el ransomware soltó un archivo en el sistema comprometido para iniciar su carga útil. "
+        "Identificar este archivo es esencial para comprender su proceso de infección. "
+        "¿Cuál es el nombre del primer archivo arrojado por el ransomware?",
+        "¿Qué archivo soltó primero el ransomware?",
+    ):
+        answer = answer_case(mail_only, question).text
+        assert answer.startswith("secondary.dat · Primera escritura documentada externamente"), answer
+    assert "FixtureActor" in answer_case(mail_only, "¿Qué actor fue identificado?").text
+    assert "Tareas con nombre fijo: FixtureJob" in answer_case(mail_only, "¿Qué tareas se encontraron?").text
 
 
 def _memory(plugin, rows):

@@ -32,7 +32,7 @@ _RULES = (
      "Falta el nombre en HTTP multipart o en una solicitud SMB2 CREATE, o evidencia de transferencia."),
     (r"\b(?:reconocimiento|reconnaissance|recon|escaneo|barrido)\b", "scan_source", "Faltan intentos a múltiples puertos en la captura."),
     (r"\b(?:packer|empaquetador|ofuscacion|upx|mpress)\b", "packer", "Falta un PE con indicios de empaquetado."),
-    (r"\b(?:familia|family|atribucion)\b", "malware_family", "Falta una regla YARA local con metadato family que coincida."),
+    (r"\b(?:familia|family|atribucion)\b", "malware_family", "Las huellas cotejadas y las reglas evaluadas no aportaron una familia verificable."),
     (r"\b(?:filescan|archivos? .*\b(?:memoria|volcado|memdump))\b", "disk_path",
      "Importa windows.filescan para consultar nombres de archivo recuperables."),
     (r"\b(?:persistencia|persistence|on.disk path|ruta.*disco|binary path|servicios?|service path)\b", "disk_path",
@@ -241,7 +241,8 @@ def _sample_strings(case, *, runtime_only: bool = False) -> str:
 def _sample_structure(samples, *, compare: bool, copy_only: bool = False) -> str:
     lines = ["Comparación estática del PE" if compare else "Estructura del PE"]
     for sample in samples:
-        original = [fact for fact in sample.observations if not fact.reference.startswith("Copia descomprimida")]
+        original = [fact for fact in sample.observations
+                    if not fact.reference.startswith(("Copia descomprimida", "Miembro SHA-256 "))]
         copies = [fact for fact in original if fact.kind == "unpacked_sha256"]
         origin_rows = [] if copy_only else [(sample.name, sample.sha256, "Muestra original", original)]
         if compare or copy_only:
@@ -250,6 +251,16 @@ def _sample_structure(samples, *, compare: bool, copy_only: bool = False) -> str
                 rows = [fact for fact in sample.observations if fact.reference.startswith(prefix)]
                 name = next((fact.value for fact in rows if fact.kind == "unpacked_name"), "Copia descomprimida")
                 origin_rows.append((name, copy.value, copy.reference, rows))
+        else:
+            members = {}
+            for fact in sample.observations:
+                if fact.reference.startswith("Miembro SHA-256 "):
+                    digest = fact.reference.partition(" · ")[0].removeprefix("Miembro SHA-256 ")
+                    members.setdefault(digest, []).append(fact)
+            for digest, rows in members.items():
+                if any(fact.kind == "file_type" and fact.value == "PE" for fact in rows):
+                    name = next((fact.value for fact in rows if fact.kind == "sample_member"), "Carga PE recuperada")
+                    origin_rows.append((name, digest, "Derivado de la evidencia", rows))
         entropies, entries = [], []
         for name, digest, provenance, rows in origin_rows:
             lines.append(f"\n{name} · SHA-256 {digest} · {provenance}")
@@ -832,6 +843,95 @@ def _network_evidence_answer(case, intent, focus_pid):
     return None
 
 
+_MALWARE_FIELD = (
+    (r"\b(?:remitente|sender|sent the attachment|direccion de correo)\b",
+     {"mail_sender_address", "mail_sender_domain"}, "Remitente declarado en From",
+     "La cabecera From puede suplantarse. Para verificar el remitente, contrasta Received y Authentication-Results."),
+    (r"\b(?:username|nombre de usuario|cuenta incrustada)\b",
+     {"sample_account"}, "Cuentas candidatas cotejadas en la muestra",
+     "Para verificar una cuenta codificada sin etiqueta, revisa la tabla de cuentas y sus referencias en el componente recuperado."),
+    (r"\b(?:actor|grupo (?:atacante|responsable)|threat group)\b",
+     {"sample_actor"}, "Atribución declarada por inteligencia externa cotejada por hash",
+     "La atribución del caso requiere una fuente de inteligencia y evidencia independiente."),
+    (r"\b(?:console|consola|mensaje sospechoso|aviso al usuario)\b",
+     {"sample_console_string"}, "Texto de advertencia observado en bytes recuperados",
+     "Para confirmar qué se mostró y en qué momento, coteja una salida de consola del entorno de análisis."),
+    (r"\b(?:driver|controlador|diskcryptor)\b",
+     {"sample_driver_intel", "sample_driver"}, "Controladores identificados",
+     "Para probar la carga o una modificación del disco, contrasta eventos de carga de drivers y una imagen de disco."),
+    (r"\b(?:scheduled tasks?|tasks? created|tareas?|persistencia|persistence)\b",
+     {"sample_task"}, "Nombres o plantillas de tareas en cadenas de creación",
+     "Para confirmar que se registraron en el host, revisa Security 4698 o el registro operativo de Task Scheduler."),
+    (r"\b(?:dropped|droppe\w*|deposit\w*|soltad\w*|archivos? (?:arrojad\w*|cread\w*|escrit\w*|solto|arrojo)|"
+     r"(?:solto|arrojo) (?:un |el )?archivo)\b",
+     {"sample_filename", "sample_driver", "sample_first_written"}, "Archivos candidatos según el análisis de la muestra",
+     "Los offsets de cadenas no indican el orden de creación. Verifica la primera escritura con Sysmon 11 o una traza de sandbox."),
+)
+
+
+def _malware_field(case, intent, focus_pid):
+    rows = [(item, fact) for item, fact in _all(case) if item.source == "sample"]
+    if not rows:
+        return None
+    mapping = bool(re.search(r"\b(?:mitre|att&ck|sub.?technique|subtecnica|tecnica)\b", intent))
+    lines = []
+
+    def brief(item, fact):
+        parts = fact.reference.split(" · ")
+        trail = [parts[0][:28] + "…" if parts[0].startswith("Miembro SHA-256 ") else parts[0]]
+        trail.extend(part for part in parts[1:] if part.startswith((
+            "cadena ", "literal ", "fuente externa", "strings", "Extractor Python", "Local", "WSL",
+        )))
+        return f"{item.name} · " + " · ".join(trail)
+    if mapping and re.search(r"\b(?:web protocols?|protocolos? web|https?|c2)\b", intent):
+        lines.append("T1071.001 — Web Protocols. Para atribuirlo al caso hace falta una sesión web de C2 vinculada a la muestra o al proceso.")
+    if mapping and re.search(r"\b(?:firmware|mbr|bootloader|arranque|booting)\b", intent):
+        lines.append("T1495 — Firmware Corruption. Verifica el componente de arranque afectado. "
+                     "Si la evidencia demuestra borrado o corrupción de estructuras de disco como el MBR, evalúa T1561.002.")
+    for pattern, kinds, title, limit in _MALWARE_FIELD:
+        if not re.search(pattern, intent):
+            continue
+        found = [(item, fact) for item, fact in rows if fact.kind in kinds]
+        if kinds == {"sample_task"} and mapping:
+            state = "Compatible con las cadenas de creación de tareas recuperadas" if found else "Referencia para tareas programadas de Windows"
+            lines.append(f"T1053.005 — Scheduled Task. {state}.")
+        if "sample_first_written" in kinds:
+            if first := next((pair for pair in found if pair[1].kind == "sample_first_written"), None):
+                item, fact = first
+                lines.append(f"{fact.value} · Primera escritura documentada externamente · {brief(item, fact)}")
+                lines.append("La secuencia de escritura en el host requiere telemetría.")
+                continue
+            found = [pair for pair in found if pair[1].kind == "sample_filename"]
+        if "sample_driver_intel" in kinds:
+            verified = [pair for pair in found if pair[1].kind == "sample_driver_intel"]
+            found = verified or found
+            if verified:
+                lines.append(", ".join(dict.fromkeys(fact.value for _, fact in verified)))
+        found = list({fact.value.casefold(): (item, fact) for item, fact in reversed(found)}.values())[::-1]
+        if found and kinds in ({"sample_account"}, {"sample_actor"}):
+            lines.append(", ".join(fact.value for _, fact in found[:6]))
+        if kinds == {"sample_task"} and found:
+            named = [fact.value for _, fact in found if "%" not in fact.value]
+            templates = [fact.value for _, fact in found if "%" in fact.value]
+            if named:
+                lines.append("Tareas con nombre fijo: " + ", ".join(named))
+            if templates:
+                lines.append("Plantillas dinámicas: " + ", ".join(templates))
+        if found:
+            lines.append(title + "\n" + "\n".join(
+                f"- {fact.value} · {'Observado' if fact.certainty == 'observed' else 'Inferido'} · {brief(item, fact)}"
+                for item, fact in found[:6]))
+        else:
+            lines.append(f"{title} · sin observaciones verificables.")
+        lines.append(limit)
+    if lines and re.search(r"\b(?:familia|family)\b", intent):
+        family = [(item, fact) for item, fact in rows if fact.kind == "malware_family"]
+        lines.extend(f"Familia candidata: {fact.value} · {_reference(item, fact)}" for item, fact in family[:3])
+        if not family:
+            lines.append("Familia sin atribución verificable. Contrasta las huellas de los componentes con inteligencia o YARA local.")
+    return CaseAnswer("\n\n".join(lines), "field", focus_pid) if lines else None
+
+
 def _answer_case(
     case: tuple[CaseEvidence, ...], question: str, *, mode: CaseMode = "auto", focus_pid: str | None = None,
 ) -> CaseAnswer:
@@ -873,6 +973,12 @@ def _answer_case(
     if memory_selected or (case and implicit_memory):
         if memory_answer := _memory_field(case, query, focus_pid):
             return memory_answer
+    if "network" not in known_sources and (not artifacts or any(
+        fact.kind == "sample_member" and _basename(fact.value) in {_basename(name) for name in artifacts}
+        for _, fact in _all(case)
+    ) or not any(item.source == "network" for item in case)):
+        if malware_answer := _malware_field(case, intent, focus_pid):
+            return malware_answer
     artifact_keys = [_basename(name[:-4] + ".aspx" if name.lower().endswith(".apx") else name)
                      for name in artifacts]
     if re.search(r"\b(?:ruido|linea base|trafico (?:normal|rutinario)|baseline)\b", intent):
@@ -1148,7 +1254,7 @@ def answer_case(
     llm: LLMClient | None = None,
 ) -> CaseAnswer:
     answer = _answer_case(case, question, mode=mode, focus_pid=focus_pid)
-    if llm is None or not case or answer.mode != "field":
+    if llm is None or not case or answer.mode != "field" or "Remitente declarado en From" in answer.text:
         return answer
     lines = answer.text.splitlines()
     positions = [index for index, line in enumerate(lines) if line.startswith("- ")][:12]
@@ -1165,6 +1271,8 @@ def answer_case(
         "derivada y telemetría de ejecución. Prioriza offsets en preguntas sobre cadenas. "
         "En comparaciones PE, conserva la procedencia, hashes, punto de entrada y secciones de cada archivo. "
         "Distingue un entorno disponible de uno utilizado en una observación. "
+        "En correo cita la cabecera declarada. Distingue los bytes de cargas recuperadas de las escrituras y tareas "
+        "registradas en el host. Conserva el carácter externo y la fuente de la inteligencia cotejada por hash. "
         "La entropía y una cadena aislada no demuestran familia ni C2.\n"
         f"Pregunta original:\n{question}\n"
         f"Conclusión verificada:\n{lines[0]}\n"
@@ -1412,6 +1520,22 @@ def _http_host_hunts(artifacts, ips, domains):
 
 def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
     observed = _all(case)
+    sample_labels = {
+        "mail_sender": "Remitente declarado", "mail_sender_domain": "Dominio de From",
+        "mail_sender_address": "Dirección declarada en From",
+        "sample_member": "Miembro recuperado", "sample_embedded_sha256": "SHA-256 de carga recuperada",
+        "malware_family": "Familia candidata", "sample_actor": "Actor según inteligencia externa",
+        "sample_first_written": "Primera escritura según inteligencia externa",
+        "sample_account": "Cuenta candidata",
+        "sample_task": "Nombre o plantilla de tarea", "sample_console_string": "Texto estático de consola",
+        "sample_driver": "Controlador mencionado",
+        "sample_driver_intel": "Controlador documentado por inteligencia",
+    }
+    sample_signals = [(item, fact) for kind in sample_labels for item, fact in observed if fact.kind == kind]
+    sample_hashes = list(dict.fromkeys(fact.value for _, fact in observed
+                       if fact.kind == "sample_embedded_sha256"
+                       and re.fullmatch(r"[a-f0-9]{64}", fact.value)))
+    tasks = list(dict.fromkeys(fact.value for _, fact in sample_signals if fact.kind == "sample_task"))
     http_artifacts, http_bodies, http_downloads, http_infra = _http_report_evidence(observed)
     infra_domains = [value for value in http_infra if _report_domain(value)]
     infra_ips = [value for value in http_infra if value not in infra_domains]
@@ -1473,6 +1597,12 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
         for item, fact in http_artifacts:
             certainty = "Observado" if fact.certainty == "observed" else "Inferido"
             lines.append(f"- {_HTTP_ARTIFACT_LABELS[fact.kind]} · {_md(fact.value)} · {certainty} · {_md(_http_stream_reference(item, fact))}")
+    if sample_signals:
+        lines.extend(("", "### Correo, adjuntos y cargas recuperadas"))
+        for item, fact in sample_signals[:48]:
+            certainty = "Observado" if fact.certainty == "observed" else "Inferido"
+            lines.append(f"- {sample_labels[fact.kind]} · {_md(fact.value)} · {certainty} · {_md(_reference(item, fact))}")
+        lines.append("La extracción estática conserva la procedencia de los bytes. Las escrituras, las tareas registradas y el impacto requieren telemetría.")
     if memory_signals:
         lines.extend(("", "### Evidencia de memoria destacada"))
         lines.extend(f"- {memory_line(item, facts)}" for item, facts in memory_signals[:8])
@@ -1518,6 +1648,7 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
             if source == "network":
                 priority = [fact for source_item, fact in http_artifacts if source_item is item] + priority
             if source == "sample":
+                priority = [fact for source_item, fact in sample_signals if source_item is item] + priority
                 for kind in ("pe_entry_point", "pe_entry_section", "unpacked_sha256", "packer_marker",
                              "pe_section", "runtime_marker", "sample_capability", "sample_url", "domain"):
                     priority.extend([fact for fact in item.observations if fact.kind == kind][:3])
@@ -1541,6 +1672,9 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
     lines.append("Una coincidencia por sí sola carece de evidencia de causalidad o autoría.")
 
     lines.extend(("", "## 4. Marcos de trabajo", "", "### MITRE ATT&CK"))
+    if tasks:
+        lines.append("- [T1053.005 Scheduled Task](https://attack.mitre.org/techniques/T1053/005/) "
+                     "· Compatible con las cadenas de creación recuperadas. Registro de tareas en el host pendiente de validar.")
     packing = next(((item, fact) for item, fact in observed if fact.kind == "packer"), None)
     scan = next(((item, fact) for item, fact in observed if fact.kind == "scan_source"), None)
     if scan:
@@ -1588,7 +1722,7 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
         values = [fact.value for _, fact in observed if fact.kind in kinds and not _PRIVATE.search(fact.value)]
         limit = 4
         if label == "Hashes":
-            values = [*http_hashes, *(key[2] for key in http_bodies), *values]
+            values = [*http_hashes, *sample_hashes, *(key[2] for key in http_bodies), *values]
             limit = 12
         if label == "Artefactos de host y red":
             paths = [fact.value for _, fact in http_artifacts if fact.kind == "http_drop_candidate"
@@ -1601,6 +1735,8 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
     behaviors = [value for applicable, value in ((scan, "Barrido de puertos compatible con T1046"),
                                                 (packing, "Empaquetado compatible con T1027.002")) if applicable]
     behaviors.extend(f"Evidencia compatible con {technique}" for technique in http_techniques)
+    if tasks:
+        behaviors.append("Cadenas de creación de tareas compatibles con T1053.005")
     lines.append("- TTP · " + (". ".join(behaviors) + ". Atribución sin confirmar." if behaviors
                                else "Sin técnicas respaldadas por la evidencia disponible."))
 
@@ -1612,7 +1748,12 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
     reference_domains = {value for group, value, _ in overlaps if group == "dominio"}
     domains = [domain for domain in domains
                if not _baseline(domain) and (is_suspicious_domain(domain) or domain in reference_domains)][:10]
-    hashes = list(dict.fromkeys(item.sha256 for item in case if item.source == "sample"))[:10]
+    direct_hashes = [item.sha256 for item in case if item.source == "sample"
+                     and not any(fact.kind == "sample_member" for fact in item.observations)]
+    member_pes = [fact.reference.split(" · ", 1)[0].removeprefix("Miembro SHA-256 ")
+                  for _, fact in observed if fact.kind == "file_type" and fact.value == "PE"
+                  and fact.reference.startswith("Miembro SHA-256 ")]
+    hashes = list(dict.fromkeys([*sample_hashes, *member_pes, *direct_hashes]))[:12]
     network_hashes = list(dict.fromkeys(http_hashes or complete_body_hashes))[:12]
     if domains:
         queries = " OR ".join(f"query={json.dumps(domain)}" for domain in domains)
@@ -1624,6 +1765,21 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
         conditions = " or ".join(f'hash.sha256(0, filesize) == "{digest}"' for digest in hashes)
         lines.extend(("YARA · coincidencia exacta con la muestra del caso", "~~~yara", 'import "hash"',
                       f"rule SovereignSec_Case_Sample {{ condition: {conditions} }}", "~~~"))
+    if tasks:
+        task_filters = ["*\\" + (re.sub(r"%\w+", "*", name) if "%" in name else name) for name in tasks[:12]]
+        matches = " OR ".join(f"TaskName={json.dumps(name)}" for name in task_filters)
+        lines.extend(("Splunk y Windows Security 4698 · Tareas registradas", "~~~spl",
+                      f"search EventCode=4698 ({matches})", "~~~"))
+    first_written = [_basename(fact.value) for _, fact in sample_signals if fact.kind == "sample_first_written"]
+    if created := list(dict.fromkeys(name for name in first_written if re.fullmatch(r"[\w.-]+", name))):
+        matches = " OR ".join(f"TargetFilename={json.dumps('*' + name)}" for name in created[:12])
+        lines.extend(("Splunk y Sysmon Event ID 11 · Archivos descritos por inteligencia cotejada", "~~~spl",
+                      f"search EventCode=11 ({matches})", "~~~"))
+    drivers = list(dict.fromkeys(fact.value for _, fact in sample_signals if fact.kind == "sample_driver"))
+    if drivers:
+        matches = " OR ".join(f"ImageLoaded={json.dumps('*' + name)}" for name in drivers[:12])
+        lines.extend(("Splunk y Sysmon Event ID 6 · Nombres de driver para corroboración", "~~~spl",
+                      f"search EventCode=6 ({matches})", "~~~"))
     if network_hashes:
         conditions = " or ".join(f'hash.sha256(0, filesize) == "{digest}"' for digest in network_hashes)
         label = "PE reconstruido" if http_hashes else "cuerpo HTTP completo"

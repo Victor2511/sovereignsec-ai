@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import PureWindowsPath
+import re
 from typing import Literal
 
 from src.privacy.aegisdoc import AegisDoc
@@ -66,11 +67,20 @@ class EvidenceBuilder:
             return
         if len(value) > 4096:
             return
-        value = clean_text(self._doc, value, preserve_network_addresses=True)
+        if kind == "mail_sender_address":
+            # El From es evidencia local solicitada. Solo conservar una dirección simple y acotada.
+            if not re.fullmatch(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+", value) or len(value) > 254:
+                return
+        else:
+            value = clean_text(self._doc, value, preserve_network_addresses=True)
         per_transfer = kind in {"smb_ack", "smb_write", "smb_read", "http_exchange", "http_request_body", "smb_native",
                                 "http_path", "http_host", "http_peer", "http_body_review", "http_pe_sha256",
                                 "http_pe_timestamp", "http_lolbin", "http_drop_candidate"}
         derived = reference.partition(" · ")[0] if reference.startswith("Copia descomprimida SHA-256 ") else ""
+        if reference.startswith("Miembro SHA-256 ") or kind.startswith("mail_"):
+            derived = reference.rsplit(" · ", 1)[0] if kind.startswith("mail_") else reference.split(" · ", 1)[0]
+        if kind in {"sample_member", "sample_member_sha256", "archive_entry"}:
+            derived = reference
         key = (kind, value, pid or "", reference if per_transfer else derived)
         priority = kind in {"shell_banner", "reverse_port", "callback_port", "scan_source",
                             "http_user_agent", "http_tool", "unc_path", "smb_filename",

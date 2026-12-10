@@ -1,0 +1,19 @@
+[
+  {
+    "hash": "579fd8a0385482fb4c789561a30b09f25671e86422f40ef5cca2036b28f99648",
+    "source": "https://research.checkpoint.com/2017/bad-rabbit-full-research-investigation/",
+    "family": "Bad Rabbit",
+    "account": "alex",
+    "driver": "DiskCryptor (dcrypt.sys, instalado como cscc.dat)"
+  },
+  {
+    "hash": "79116fe99f2b421c52ef64097f0f39b815b20907",
+    "source": "https://blog.eset.ie/2017/10/25/bad-rabbit-not-petya-is-back-with-improved-ransomware/",
+    "first_written": "infpub.dat"
+  },
+  {
+    "hash": "579fd8a0385482fb4c789561a30b09f25671e86422f40ef5cca2036b28f99648",
+    "source": "https://attack.mitre.org/software/S0606/",
+    "actor": "Sandworm Team"
+  }
+]

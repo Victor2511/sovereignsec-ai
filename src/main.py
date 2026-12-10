@@ -1,6 +1,7 @@
 """CLI local de SovereignSec AI."""
 
 import argparse
+import getpass
 import sys
 from pathlib import Path
 
@@ -49,7 +50,7 @@ def _dfir(options) -> int:
         path = resolve_local_path(filename)
         case = add_case_evidence(case, parse_volatility(_read_file(path), path.name, plugin))
     if not options.sample and (options.yara or options.unpacked_sample or options.ghidra_export or
-                               options.ida_export or options.native_upx):
+                               options.ida_export or options.native_upx or options.zip_password or options.sample_intel):
         raise ForensicInputError("Las opciones de análisis de muestras requieren --sample.")
     if path := options.sample:
         rules = _read_file(resolve_local_path(options.yara), MAX_YARA_BYTES) if options.yara else None
@@ -61,6 +62,8 @@ def _dfir(options) -> int:
             _read_file(path), path.name, rules_text=rules, unpacked_data=copy,
             unpacked_filename=options.unpacked_sample.name if options.unpacked_sample else None, reverse_exports=exports,
             native_upx=options.native_upx, progress=progress,
+            zip_password=getpass.getpass("Contraseña del ZIP: ") if options.zip_password else None,
+            intelligence=_read_file(resolve_local_path(options.sample_intel), 256 * 1024) if options.sample_intel else None,
         ))
     if not case:
         raise ForensicInputError("Aporta una captura, una exportación de memoria o una muestra.")
@@ -88,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     dfir.add_argument("--memory-timeout", type=int, help="Segundos por plugin (30–900).")
     dfir.add_argument("--stream-mib", type=float, choices=(0.5, 1, 2, 4), default=2)
     dfir.add_argument("--sample", type=Path)
+    dfir.add_argument("--zip-password", action="store_true", help="Solicita la contraseña ZIP sin mostrarla.")
+    dfir.add_argument("--sample-intel", type=Path, help="Indicadores JSON con hash y fuente HTTPS.")
     dfir.add_argument("--unpacked-sample", type=Path, help="Copia descomprimida aportada para la muestra.")
     dfir.add_argument("--ghidra-export", type=Path, help="Exportación JSON normalizada de Ghidra.")
     dfir.add_argument("--ida-export", type=Path, help="Exportación JSON normalizada de IDA.")

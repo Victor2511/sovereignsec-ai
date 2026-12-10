@@ -3,6 +3,7 @@
 import hashlib
 import re
 import subprocess
+import zlib
 from datetime import datetime, timezone
 from ipaddress import ip_address
 from pathlib import PureWindowsPath
@@ -22,6 +23,8 @@ from src.tools.dfir_evidence import CaseEvidence, EvidenceBuilder
 from src.tools.dfir_native import KALI_BACKEND, LOCAL_BACKEND, native_strings, yara_wsl
 from src.tools.pcap_ingestor import ForensicInputError, MAX_EVIDENCE_BYTES
 from src.tools.reverse_exports import parse_reverse_export
+from src.tools.sample_containers import inspect_sample_container
+from src.tools.sample_intelligence import enrich_sample_intelligence
 from src.tools.upx_isolation import unpack_upx
 
 _STRINGS = re.compile(rb"[\x20-\x7e]{5,4096}")
@@ -44,7 +47,77 @@ _RUNTIME_MARKER = re.compile(
     r"(?<![\w.])(?:AUTOIT\.ERROR|AUTOITWINGETTITLE|AU3!EA0[56]|PyInstaller|"
     r"UPX[012]|MPRESS[12])(?![\w.])", re.I,
 )
+_FILE_LITERAL = re.compile(r"(?<![\w.])[\w-]{2,80}\.(?:exe|sys|dat|ps1|bat|vbs)\b", re.I)
+_TASK_CREATE = re.compile(r'\bschtasks(?:\.exe)?\s+/create\b[^\r\n]{0,500}?\s/tn\s+(?:"([^"]{1,120})"|([\w.%\\-]{1,120}))', re.I)
+_CONSOLE_WARNING = re.compile(r"\b(?:disable|turn off|desactiva\w*)\b[^\r\n]{0,110}\b(?:antivirus|anti[_ -]?virus|anti[_ -]?malware)\b(?:\s+(?:software|protection|programs?))?", re.I)
+_ACCOUNT_LABEL = re.compile(r"""\b(?:username|user_name|login)\s*[:=]\s*["']?([a-z][a-z0-9_.-]{2,63})\b""", re.I)
 MAX_YARA_BYTES = 128 * 1024
+
+
+def _inspect_pe_payloads(data, evidence, origin, inspect_child):
+    """Read bounded PE overlays/resources and isolate the certificate table from strings."""
+    if pefile is None or not data.startswith(b"MZ"):
+        return data
+    try:
+        pe = pefile.PE(data=data, fast_load=True)
+    except pefile.PEFormatError:
+        return data
+    try:
+        certificate = None
+        directories = pe.OPTIONAL_HEADER.DATA_DIRECTORY
+        if len(directories) > 4:
+            offset, size = directories[4].VirtualAddress, directories[4].Size
+            if offset and size >= 8 and offset + size <= len(data):
+                certificate = (offset, offset + size)
+                evidence.add("pe_certificate_table", f"{size} bytes", f"{origin} · PE offset {offset:#x} · firma sin validar")
+        regions = []
+        if (offset := pe.get_overlay_data_start_offset()) is not None:
+            end = certificate[0] if certificate and certificate[0] >= offset else len(data)
+            if end > offset:
+                regions.append(("overlay PE", offset, end - offset))
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
+        for resource in getattr(getattr(pe, "DIRECTORY_ENTRY_RESOURCE", None), "entries", ())[:32]:
+            for entry in getattr(getattr(resource, "directory", None), "entries", ())[:32]:
+                for leaf in getattr(getattr(entry, "directory", None), "entries", ())[:8]:
+                    if hasattr(leaf, "data") and len(regions) < 128:
+                        info = leaf.data.struct
+                        try:
+                            offset = pe.get_offset_from_rva(info.OffsetToData)
+                        except pefile.PEFormatError:
+                            continue
+                        regions.append((f"recurso PE {resource.id}/{entry.id}/{leaf.id}", offset, info.Size))
+        decode_budget = MAX_EVIDENCE_BYTES
+        for label, offset, size in regions:
+            if size < 64 or offset < 0 or offset + size > len(data):
+                continue
+            if certificate and offset < certificate[1] and offset + size > certificate[0]:
+                continue
+            region = data[offset:offset + size]
+            reference = f"{origin} · {label} en offset {offset:#x}"
+            if region.startswith(b"MZ"):
+                inspect_child(region, reference)
+            for start in (0, 4):
+                if decode_budget <= 0:
+                    evidence.limitations.append("Se agotó el presupuesto de descompresión de regiones PE.")
+                    break
+                header = region[start:start + 2]
+                if header[0] & 15 != 8 or int.from_bytes(header, "big") % 31:
+                    continue
+                try:
+                    inflater = zlib.decompressobj()
+                    decoded = inflater.decompress(region[start:], decode_budget + 1)
+                except zlib.error:
+                    continue
+                decode_budget -= len(decoded)
+                if not inflater.eof or inflater.unused_data or decode_budget < 0:
+                    continue
+                inspect_child(decoded, f"{reference} · zlib en offset {offset + start:#x}")
+        if certificate:
+            start, end = certificate
+            return data[:start] + bytes(end - start) + data[end:]
+        return data
+    finally:
+        pe.close()
 
 
 def _inspect_pe(data: bytes, evidence: EvidenceBuilder, origin: str = "Muestra original") -> bool:
@@ -62,6 +135,10 @@ def _inspect_pe(data: bytes, evidence: EvidenceBuilder, origin: str = "Muestra o
 
         add("file_type", "PE", "cabecera DOS/PE")
         add("pe_machine", hex(pe.FILE_HEADER.Machine), "PE FileHeader")
+        if pe.FILE_HEADER.Characteristics & 0x2000:
+            add("pe_role", "DLL", "PE FileHeader.Characteristics")
+        elif pe.OPTIONAL_HEADER.Subsystem == 1:
+            add("pe_role", "Ejecutable de subsistema nativo", "PE OptionalHeader.Subsystem")
         stamp = pe.FILE_HEADER.TimeDateStamp
         if stamp not in {0, 0xFFFFFFFF}:
             add("pe_timestamp", datetime.fromtimestamp(stamp, tz=timezone.utc).isoformat(), "PE FileHeader.TimeDateStamp")
@@ -130,9 +207,16 @@ def _filter_string(value: str, offset: int, encoding: str, evidence: EvidenceBui
     for kind, extractor in (("domain", _DOMAIN), ("sample_path", _PATH), ("mutex", _MUTEX),
                             ("sample_ip", _IP), ("tool_string", _TOOLS), ("sample_url", _URL),
                             ("registry_path", _REGISTRY), ("command_flag", _COMMAND_FLAGS),
-                            ("runtime_marker", _RUNTIME_MARKER)):
+                            ("runtime_marker", _RUNTIME_MARKER), ("sample_filename", _FILE_LITERAL),
+                            ("sample_task", _TASK_CREATE), ("sample_console_string", _CONSOLE_WARNING),
+                            ("sample_account", _ACCOUNT_LABEL)):
         for item in extractor.finditer(value):
-            token = item[0]
+            group = (1 if item[1] else 2) if kind == "sample_task" else int(kind == "sample_account")
+            token = item[group]
+            if kind == "sample_filename" and token.lower().endswith(".sys"):
+                kind_for_fact = "sample_driver"
+            else:
+                kind_for_fact = kind
             if kind == "sample_ip":
                 try:
                     ip_address(token)
@@ -146,8 +230,9 @@ def _filter_string(value: str, offset: int, encoding: str, evidence: EvidenceBui
                     token = f"{url.scheme}://{url.netloc}{url.path}"
                 except ValueError:
                     continue
-            position = offset + item.start() * (2 if encoding == "utf-16-le" else 1)
-            evidence.add(kind, token.strip(), f"{origin} · {extractor_source} · cadena {encoding} en offset {position:#x}")
+            position = offset + item.start(group) * (2 if encoding == "utf-16-le" else 1)
+            evidence.add(kind_for_fact, token.strip(),
+                         f"{origin} · {extractor_source} · cadena {encoding} en offset {position:#x}")
 
 
 def _inspect_strings(data: bytes, evidence: EvidenceBuilder, origin: str = "Muestra original", *, progress=None) -> None:
@@ -208,20 +293,54 @@ def analyze_sample(
     data: bytes, filename: str, *, rules_text: bytes | None = None, aegisdoc: AegisDoc | None = None,
     unpacked_data: bytes | None = None, unpacked_filename: str | None = None,
     reverse_exports: dict[str, bytes] | None = None,
-    native_upx: bool = False, progress=None,
+    native_upx: bool = False, zip_password: str | None = None,
+    intelligence: bytes | None = None, progress=None,
 ) -> CaseEvidence:
     evidence = EvidenceBuilder("sample", filename, data, aegisdoc)
     for algorithm in ("md5", "sha1", "sha256"):
         evidence.add(algorithm, hashlib.new(algorithm, data, usedforsecurity=False).hexdigest(), "archivo completo")
-    upx = False
-    if data.startswith(b"MZ"):
-        upx = _inspect_pe(data, evidence)
-    else:
+    derived_bytes = 0
+    derived_hashes = set()
+    intel_bytes = {}
+
+    def inspect(blob, origin, depth=0):
+        intel_bytes[hashlib.sha256(blob).hexdigest()] = blob
+        intel_bytes[hashlib.sha1(blob, usedforsecurity=False).hexdigest()] = blob
+
+        def inspect_child(child, reference):
+            nonlocal derived_bytes
+            if depth >= 3 or len(derived_hashes) >= 24 or derived_bytes + len(child) > MAX_EVIDENCE_BYTES:
+                evidence.limitations.append("Se alcanzó el límite del análisis de cargas PE derivadas.")
+                return
+            if child.startswith(b"MZ"):
+                pe_offset = int.from_bytes(child[60:64], "little")
+                if pe_offset < 64 or child[pe_offset:pe_offset + 4] != b"PE\0\0":
+                    return
+            digest = hashlib.sha256(child).hexdigest()
+            child_origin = f"Miembro SHA-256 {digest} · {reference} · {len(child)} bytes recuperados"
+            evidence.add("sample_embedded_sha256", digest, child_origin)
+            evidence.add("sample_embedded_sha1", hashlib.sha1(child, usedforsecurity=False).hexdigest(), child_origin)
+            if digest in derived_hashes:
+                return
+            derived_hashes.add(digest)
+            derived_bytes += len(child)
+            inspect(child, child_origin, depth + 1)
+
+        upx = _inspect_pe(blob, evidence, origin) if blob.startswith(b"MZ") else False
+        strings_data = _inspect_pe_payloads(blob, evidence, origin, inspect_child)
+        _inspect_strings(strings_data, evidence, origin, progress=progress)
+        if rules_text is not None:
+            _run_yara(blob, rules_text, evidence, origin, progress=progress)
+        return upx
+
+    container = inspect_sample_container(
+        data, filename, evidence, zip_password=zip_password.encode() if zip_password else None,
+        inspect_member=inspect,
+    )
+    upx = not container and inspect(data, "Muestra original")
+    if not container and not data.startswith(b"MZ"):
         evidence.limitations.append("La muestra no tiene cabecera PE; se calcularon hashes y cadenas filtradas.")
-    _inspect_strings(data, evidence, progress=progress)
-    if rules_text is not None:
-        _run_yara(data, rules_text, evidence, progress=progress)
-    else:
+    if rules_text is None:
         evidence.limitations.append("No se aportaron reglas YARA locales para atribución o clasificación.")
     original_digest = hashlib.sha256(data).hexdigest()
     sample_sizes = {original_digest: len(data)}
@@ -261,4 +380,5 @@ def analyze_sample(
                                    extractor_source=f"Exportación {tool} cotejada con el archivo · {LOCAL_BACKEND}")
                     break
     evidence.limitations.append("Las cadenas e importaciones describen artefactos y capacidades potenciales, no su ejecución.")
+    enrich_sample_intelligence(evidence, intel_bytes, intelligence)
     return evidence.finish()
