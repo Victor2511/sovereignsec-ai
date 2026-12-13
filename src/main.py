@@ -12,6 +12,7 @@ from src.graph.scenarios import SCENARIOS
 from src.agents.blue_team_case import add_case_evidence, answer_case, memory_plugins_for_question
 from src.graph.workflow import EVIDENCE_LABELS, Evidence, build_workflow, create_runtime, run_workflow
 from src.runtime.profile_manager import load_profile
+from src.tools.endpoint_image import analyze_endpoint_image
 from src.tools.capture_forensics import analyze_capture
 from src.tools.memory_forensics import (
     DEFAULT_DUMP_PLUGINS, MEMORY_PLUGINS, analyze_memory_dump, parse_volatility, resolve_local_path,
@@ -32,6 +33,8 @@ def _dfir(options) -> int:
     def progress(message):
         print(message, file=sys.stderr, flush=True)
 
+    if options.ad1:
+        case = add_case_evidence(case, analyze_endpoint_image(options.ad1))
     for filename in options.pcap:
         path = resolve_local_path(filename)
         case = add_case_evidence(case, analyze_capture(
@@ -83,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--evidence-file", type=Path, help="Captura PCAP/PCAPNG o archivo de evidencia.")
     run.add_argument("--kind", choices=tuple(EVIDENCE_LABELS), help="Formato del archivo de evidencia.")
     dfir = commands.add_parser("dfir", help="Consulta un caso Blue Team o genera su informe forense.")
+    dfir.add_argument("--ad1", type=Path, help="Imagen lógica de endpoint por ruta local.")
     dfir.add_argument("--pcap", action="append", type=Path, default=[])
     dfir.add_argument("--volatility", action="append", default=[], metavar="PLUGIN=ARCHIVO.json")
     dfir.add_argument("--memory-dump", type=Path)

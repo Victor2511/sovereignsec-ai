@@ -22,6 +22,7 @@ from src.privacy.aegisdoc import AegisDoc
 from src.tools.dfir_evidence import CaseEvidence, EvidenceBuilder
 from src.tools.dfir_native import KALI_BACKEND, LOCAL_BACKEND, native_strings, yara_wsl
 from src.tools.pcap_ingestor import ForensicInputError, MAX_EVIDENCE_BYTES
+from src.tools.elf_forensics import inspect_elf
 from src.tools.reverse_exports import parse_reverse_export
 from src.tools.sample_containers import inspect_sample_container
 from src.tools.sample_intelligence import enrich_sample_intelligence
@@ -326,6 +327,8 @@ def analyze_sample(
             derived_bytes += len(child)
             inspect(child, child_origin, depth + 1)
 
+        if blob.startswith(b"\x7fELF"):
+            inspect_elf(blob, evidence, origin)
         upx = _inspect_pe(blob, evidence, origin) if blob.startswith(b"MZ") else False
         strings_data = _inspect_pe_payloads(blob, evidence, origin, inspect_child)
         _inspect_strings(strings_data, evidence, origin, progress=progress)
@@ -338,7 +341,7 @@ def analyze_sample(
         inspect_member=inspect,
     )
     upx = not container and inspect(data, "Muestra original")
-    if not container and not data.startswith(b"MZ"):
+    if not container and not data.startswith((b"MZ", b"\x7fELF")):
         evidence.limitations.append("La muestra no tiene cabecera PE; se calcularon hashes y cadenas filtradas.")
     if rules_text is None:
         evidence.limitations.append("No se aportaron reglas YARA locales para atribución o clasificación.")
@@ -359,6 +362,8 @@ def analyze_sample(
         evidence.add("unpacked_sha256", digest, provenance)
         if unpacked_filename:
             evidence.add("unpacked_name", PureWindowsPath(unpacked_filename).name, f"{origin} · nombre aportado")
+        if unpacked_data.startswith(b"\x7fELF"):
+            inspect_elf(unpacked_data, evidence, origin)
         if unpacked_data.startswith(b"MZ"):
             _inspect_pe(unpacked_data, evidence, origin)
         _inspect_strings(unpacked_data, evidence, origin, progress=progress)

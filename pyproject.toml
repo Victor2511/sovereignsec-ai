@@ -5,8 +5,13 @@ description = "Plataforma multi-agente soberana de ciberseguridad, IA segura y c
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "dissect.evidence>=3.13,<4",
+    "pypdf>=6,<8",
+    "pycryptodomex>=3.20,<4",
     "dpkt==1.9.8",
     "volatility3>=2.26,<3",
+    "pyelftools>=0.32,<1",
+    "capstone>=5,<6",
     "pefile==2024.8.26",
     "pyzipper>=0.4,<1",
     "yara-python>=4.5,<5",

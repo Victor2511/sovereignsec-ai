@@ -13,6 +13,8 @@ import yaml
 
 from src.agents.blue_team_agent import build_detection_artifacts
 from src.runtime.llm_client import ExternalInferenceBlocked, InferenceError, LLMClient
+from src.tools.elf_forensics import LABELS as ELF_LABELS
+from src.tools.endpoint_image import INTENTS as ENDPOINT_INTENTS, LABELS as ENDPOINT_LABELS
 from src.tools.dfir_evidence import MAX_CASE_BYTES, MAX_CASE_FILES, CaseEvidence
 from src.tools.dfir_native import tool_inventory
 from src.tools.memory_forensics import DEFAULT_DUMP_PLUGINS, memory_diagnostics
@@ -932,6 +934,47 @@ def _malware_field(case, intent, focus_pid):
     return CaseAnswer("\n\n".join(lines), "field", focus_pid) if lines else None
 
 
+def _elf_field(case, query, focus_pid):
+    images = [item for item in case if any(f.kind == "elf_format" for f in item.observations)]
+    if not images:
+        return None
+    intents = (
+        ("elf_entry", r"entry point|punto de entrada"),
+        ("elf_exec_sections", r"(sections?|secciones).*?(execut|ejecut)|(?:execut|ejecut).*?(sections?|secciones)"),
+        ("elf_selfpath", r"absolute path|ruta absoluta"),
+        ("elf_delete", r"(?:delet|elimin|borr).*?(?:original|ejecutado)|original.*?(?:delet|elimin|borr)"),
+        ("elf_decoder", r"(?:address|direccion).*?(?:decryp|descifr|desencript)"),
+        ("elf_stack", r"(technique|tecnica|almacen|store).*?(?:strings|cadenas)"),
+        ("linux_shell_init", r"terminal session|sesion.*terminal|inici.*terminal|\.bashrc"),
+        ("linux_user_copy", r"(?:copi|copies|dropped).*?(?:usuario|root|user|binari)|(?:usuario|root|user).*?(?:binari|copi)"),
+        ("linux_c2_domain", r"(?:c2|command.and.control|mando y control).*?(?:domain|dominio)|(?:domain|dominio).*?(?:c2|control)"),
+    )
+    for kind, pattern in intents:
+        if not re.search(pattern, query):
+            continue
+        rows = []
+        for item in images:
+            for fact in item.observations:
+                if fact.kind != kind:
+                    continue
+                value = fact.value
+                base = re.search(r"(?:image base|base de (?:la )?imagen|base)\s*(?:is|es|de|=|:)?\s*(0x[0-9a-f]{1,16})", query)
+                if base and kind in {"elf_entry", "elf_decoder"}:
+                    origin = fact.reference.partition(" · ELF local · ")[0]
+                    linked = next((f for f in item.observations if f.kind == "elf_base"
+                                   and f.reference.startswith(origin + " · ELF local · ")), None)
+                    if linked is None:
+                        continue
+                    value = hex(int(value, 16) + int(base[1], 16) - int(linked.value, 16))
+                status = "Observado" if fact.certainty == "observed" else "Inferido"
+                rows.append(f"- {value} · {status} · {_reference(item, fact)}")
+        if rows or len(images) == len(case):
+            return CaseAnswer(ELF_LABELS[kind] + "\n" + "\n".join(rows or [
+                "Sin coincidencias verificables en la inspección estática ELF."
+            ]), "field", focus_pid)
+    return None
+
+
 def _answer_case(
     case: tuple[CaseEvidence, ...], question: str, *, mode: CaseMode = "auto", focus_pid: str | None = None,
 ) -> CaseAnswer:
@@ -961,6 +1004,16 @@ def _answer_case(
         if filenames and not named and not artifacts:
             return CaseAnswer("El archivo nombrado no está incorporado al caso.", "field", focus_pid)
         return CaseAnswer(render_case_report(case), "report", focus_pid)
+    if elf_answer := _elf_field(case, query, focus_pid):
+        return elf_answer
+    images = [item for item in case if item.disk_backed and item.name.lower().endswith(".ad1")]
+    for kind, pattern in ENDPOINT_INTENTS:
+        if images and re.search(pattern, query):
+            results = [f"{fact.value} · {_reference(item, fact)}" for item in images
+                       for fact in item.observations if fact.kind == kind]
+            if results or len(images) == len(case):
+                detail = "\n".join(results) or "Sin coincidencias verificables en los miembros inspeccionados."
+                return CaseAnswer(ENDPOINT_LABELS[kind] + "\n" + detail, "field", focus_pid)
     intent = _FILE.sub(" ", query)
     if network_answer := _network_evidence_answer(case, intent, focus_pid):
         return network_answer
@@ -1254,6 +1307,8 @@ def answer_case(
     llm: LLMClient | None = None,
 ) -> CaseAnswer:
     answer = _answer_case(case, question, mode=mode, focus_pid=focus_pid)
+    if answer.text.split("\n", 1)[0] in ENDPOINT_LABELS.values():
+        return answer
     if llm is None or not case or answer.mode != "field" or "Remitente declarado en From" in answer.text:
         return answer
     lines = answer.text.splitlines()
@@ -1521,6 +1576,8 @@ def _http_host_hunts(artifacts, ips, domains):
 def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
     observed = _all(case)
     sample_labels = {
+        **ENDPOINT_LABELS,
+        **ELF_LABELS,
         "mail_sender": "Remitente declarado", "mail_sender_domain": "Dominio de From",
         "mail_sender_address": "Dirección declarada en From",
         "sample_member": "Miembro recuperado", "sample_embedded_sha256": "SHA-256 de carga recuperada",
@@ -1598,7 +1655,8 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
             certainty = "Observado" if fact.certainty == "observed" else "Inferido"
             lines.append(f"- {_HTTP_ARTIFACT_LABELS[fact.kind]} · {_md(fact.value)} · {certainty} · {_md(_http_stream_reference(item, fact))}")
     if sample_signals:
-        lines.extend(("", "### Correo, adjuntos y cargas recuperadas"))
+        heading = "### Análisis estático de muestras ELF" if all(f.kind in ELF_LABELS for _, f in sample_signals) else "### Correo, adjuntos y cargas recuperadas"
+        lines.extend(("", heading))
         for item, fact in sample_signals[:48]:
             certainty = "Observado" if fact.certainty == "observed" else "Inferido"
             lines.append(f"- {sample_labels[fact.kind]} · {_md(fact.value)} · {certainty} · {_md(_reference(item, fact))}")
@@ -1715,8 +1773,8 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
                                             else "Sin infraestructura atribuida al incidente."),
                   "- Victim · Identidad y alcance sin validar.", "", "### Pyramid of Pain"))
     for label, kinds in (
-        ("Hashes", {"md5", "sha1", "sha256"}), ("IP", _KINDS["ips"]), ("Dominios", _KINDS["domains"]),
-        ("Artefactos de host y red", {"unc_path", "service_path", "http_path", "mutex"}),
+        ("Hashes", {"md5", "sha1", "sha256"}), ("IP", _KINDS["ips"]), ("Dominios", _KINDS["domains"] | {"linux_c2_domain"}),
+        ("Artefactos de host y red", {"unc_path", "service_path", "http_path", "mutex", "linux_shell_init", "linux_user_copy"}),
         ("Herramientas candidatas", {"http_user_agent", "packer"}),
     ):
         values = [fact.value for _, fact in observed if fact.kind in kinds and not _PRIVATE.search(fact.value)]
@@ -1748,6 +1806,10 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
     reference_domains = {value for group, value, _ in overlaps if group == "dominio"}
     domains = [domain for domain in domains
                if not _baseline(domain) and (is_suspicious_domain(domain) or domain in reference_domains)][:10]
+    embedded_domains = [f.value for _, f in observed if f.kind == "linux_c2_domain" and _report_domain(f.value)]
+    domains = list(dict.fromkeys([*domains, *embedded_domains]))[:16]
+    if embedded_domains:
+        lines.append("Contrasta los dominios del ELF con consultas DNS del host y con el proceso propietario de la conexión.")
     direct_hashes = [item.sha256 for item in case if item.source == "sample"
                      and not any(fact.kind == "sample_member" for fact in item.observations)]
     member_pes = [fact.reference.split(" · ", 1)[0].removeprefix("Miembro SHA-256 ")

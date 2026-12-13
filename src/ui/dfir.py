@@ -12,6 +12,7 @@ from src.agents.blue_team_case import add_case_evidence, answer_case, memory_plu
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.llm_client import LLMClient
 from src.runtime.profile_manager import load_environment, load_profile
+from src.tools.endpoint_image import analyze_endpoint_image
 from src.tools.capture_forensics import analyze_capture
 from src.tools.dfir_evidence import EvidenceBuilder, clean_text
 from src.tools.dfir_native import tool_inventory
@@ -104,6 +105,7 @@ def show_dfir_case(profile=None) -> None:
             capture = st.file_uploader("Captura", type=["pcap", "pcapng"], key=f"dfir_capture_{generation}")
             stream_mib = st.selectbox("Límite por mensaje TCP (MiB)", (0.5, 1, 2, 4), index=2, key="dfir_stream_mib")
             memory = st.file_uploader("Volcado de memoria (.mem, hasta 25 MiB)", type=["mem"], key=f"dfir_memory_{generation}")
+            image_path = st.text_input("Ruta local de imagen lógica (.ad1)", key=f"dfir_image_{generation}")
             dump_path = st.text_input("Ruta local de un volcado .mem grande", key=f"dfir_dump_path_{generation}")
             st.caption("El análisis empieza con windows.info y selecciona otros plugins según la consulta.")
             memory_exports = st.file_uploader(
@@ -126,13 +128,15 @@ def show_dfir_case(profile=None) -> None:
             ingest = st.form_submit_button("Incorporar archivos", type="primary")
         if ingest:
             try:
-                if not (capture or memory or memory_exports or sample or dump_path.strip()):
+                if not (capture or memory or memory_exports or sample or dump_path.strip() or image_path.strip()):
                     raise ForensicInputError("Selecciona al menos un archivo de evidencia.")
                 if memory is not None and dump_path.strip():
                     raise ForensicInputError("Selecciona un volcado .mem por carga o por ruta local.")
                 if sample is None and (rules or copy or intelligence or any(reverse_uploads.values())):
                     raise ForensicInputError("Adjunta la muestra original junto a sus archivos complementarios.")
                 with st.status("Extrayendo observaciones…") as status:
+                    if image_path.strip():
+                        case = add_case_evidence(case, analyze_endpoint_image(image_path.strip(), root=_local_root()))
                     if capture is not None:
                         case = add_case_evidence(case, analyze_capture(
                             capture.read(MAX_EVIDENCE_BYTES + 1), capture.name,
