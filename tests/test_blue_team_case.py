@@ -911,7 +911,7 @@ def test_plugins_follow_question_or_report():
     assert memory_plugins_for_question("¿Qué archivos aparecen en el volcado?", "field") == ("filescan",)
     assert memory_plugins_for_question("¿Qué argumentos se usaron?", "field") == ("cmdline",)
     assert memory_plugins_for_question("¿Qué módulos del kernel se cargaron?", "field") == ("info", "modules")
-    assert memory_plugins_for_question("", "report") == ("info", "pstree", "netscan", "svcscan", "pslist", "cmdline", "filescan")
+    assert memory_plugins_for_question("", "report") == ("info", "pstree", "netscan", "svcscan", "pslist", "cmdline", "filescan", "process_review")
     assert "filescan" in memory_plugins_for_question("Informe sobre archivos en el volcado", "auto")
 
 
@@ -1011,7 +1011,7 @@ def test_streamlit_registers_local_dump_and_runs_only_requested_plugin(tmp_path,
     app.chat_input(key="dfir_question").set_value("¿Qué conexiones observaste en memoria?").run()
     assert calls[-1] == ("netscan",)
     app.button(key="dfir_prepare_report").click().run()
-    report_plugins = ("pstree", "svcscan", "pslist", "cmdline", "filescan")
+    report_plugins = ("pstree", "svcscan", "pslist", "cmdline", "filescan", "process_review")
     assert app.selectbox(key="dfir_mode").value == "report" and calls[-1] == report_plugins
     assert any("fixture.mem" in item.value for item in app.markdown)
     app.run()

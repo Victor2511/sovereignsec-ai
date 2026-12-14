@@ -1,0 +1,2 @@
+SMB 192.0.2.10 445 LAB [*] Windows (name:LAB) (signing:False)
+SMB 192.0.2.10 445 LAB [+] PRIVATE_MARKER

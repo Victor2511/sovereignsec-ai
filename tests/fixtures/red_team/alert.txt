@@ -1,0 +1,2 @@
+[INFO] checking previous report
+[WARNING] parameter 'PRIVATE_MARKER' appears to be injectable

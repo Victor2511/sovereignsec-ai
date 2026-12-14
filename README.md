@@ -139,3 +139,41 @@ def report_iac(state: SecurityState, content: str, filename: str) -> str:
 ```
 
 `run_red_team()` revisa cabeceras e inventarios HTTP ya capturados. El inventario acepta líneas como `GET /metrics 200`. `run_blue_team()` acepta eventos de texto o JSON por línea y genera artefactos Sigma/YARA cuando encuentra las señales correspondientes. Pasa los eventos con `logs=` para conservar la correlación por fuente en memoria. `run_ai_safety_grc()` revisa el contexto saneado y recupera referencias normativas. El modelo recibe observaciones resumidas y redactadas, con los límites de contexto y recuperación del perfil.
+
+### Auditoría de exportaciones con Red Team
+
+En Streamlit abre **Red Team**, indica el alcance autorizado (por ejemplo, `192.0.2.0/28`) y el activo del informe (por ejemplo, `192.0.2.10`). Pega un hallazgo por línea o incorpora archivos de un mismo formato. Pulsa **Analizar hallazgos** y descarga el informe o los artefactos de la sesión. La IP delimita el informe y no se usa para abrir conexiones. Cambiar una entrada oculta los resultados anteriores.
+
+El formato `findings` acepta texto UTF-8 de hasta 500 caracteres por línea. Usa descripciones depuradas y omite credenciales, cookies y datos personales. Las reglas de clasificación por palabras clave asignan un tema por línea y una prioridad fija de revisión. Divide las observaciones que abarquen varios controles. El texto importado sigue pendiente de verificación incluso si declara un hallazgo confirmado. El informe propone una acción y la evidencia necesaria para cerrar cada observación. Las entradas sin coincidencia requieren revisión manual.
+
+Desde la raíz del proyecto, con el entorno virtual activo, prueba los datos ficticios incluidos.
+
+```powershell
+python -m src.main red-team --scope tests/fixtures/red_team/scope.json --input nmap 192.0.2.10 tests/fixtures/red_team/services.xml --input har app.example.test tests/fixtures/red_team/web.har
+python -m src.main red-team --scope tests/fixtures/red_team/scope.json --input findings 192.0.2.10 tests/fixtures/red_team/notes.txt
+python -m src.main check_kali_tools
+python -m pytest -q tests/test_red_team_audit.py
+```
+
+Cada `--input` indica formato, activo y archivo local UTF-8. Se admiten hasta 12 archivos de 4 MiB y 2.000 registros cada uno. Para revisar la integridad con WSL añade `--distro kali-linux` al primer comando. Los bytes pasan por stdin a SHA-256 y, para HAR e inventarios AD, a la comprobación de tipo de jq. El análisis de contenido se hace en Python. Las rutas montadas como `/mnt/c/...` se traducen en Windows.
+
+- El alcance obligatorio admite IP, CIDR, host exacto o URL exacta. Un host incluye sus rutas y puertos, sin subdominios implícitos. Una URL restringe esquema, puerto y ruta. Un activo rechazado impide publicar el lote. El perfil `recon` importa evidencia existente. `audit` también identifica valores CORS comprobados en la captura. Se rechaza `exploit`.
+- El lector `nmap` admite XML, texto con cabecera de host y formato grepeable. Se requiere un único activo por archivo. Los lectores `nxc` y `smbclient` conservan inventario básico y ciertos códigos de rechazo, sin identificar usuarios. Para los recursos SMB se esperan columnas separadas por |. Los formatos `bloodhound`, `rusthound` y `sharphound` aceptan el mismo esquema JSON por dominio con `meta.type` y `data[].Properties.domain`, sin ZIP. `curl` acepta cabeceras de respuesta, `har` y `caido-har` aceptan entradas HAR, `gobuster` requiere una URL base y `katana` acepta URLs o JSONL. `sqlmap`, `xsstrike` y `metasploit` solo reconocen algunos avisos textuales pendientes de verificación. No se ejecutan herramientas de evaluación contra destinos.
+- `check_kali_tools` comprueba SHA-256 local y en WSL, además de jq. Solo el diagnóstico con `--install-jq --scope RUTA` y una política `audit` con `auto_install` en `true` puede solicitar jq si falta, vía APT y sudo no interactivo. El diagnóstico JSON registra las comprobaciones e instalación. Requiere permisos preexistentes. El análisis normal nunca instala paquetes.
+- Cada sesión en `outputs/red_team/` contiene `report.md`, `report.json`, `facts.json`, `purple.json` y `manifest.json` con las huellas de los cuatro archivos. El manifiesto comprueba integridad frente a una copia de confianza. Conserva aparte los originales y protege los informes, que incluyen activos, rutas, versiones y argumentos de verificación.
+
+En Python, `src.agents.red_team_agent.analyze_exports(policy, inputs)` devuelve fuentes y hechos. Usa `src.red_team.reporting.to_blue_case(facts)` para obtener un `CaseEvidence` compatible con `render_case_report((case,))`. Para incorporar hallazgos al flujo de Reporte llama a `run_red_team(state, runtime, policy=policy, inputs=inputs)`. El parámetro opcional `scorer` de `analyze_exports` recibe únicamente tipo, estado, número de fuentes distintas y prioridad inicial. Debe devolver un entero de 0 a 100.
+
+### Laboratorio de revisión de evidencias
+
+En **Red Team**, usa el alcance y activo `192.0.2.10`. Selecciona `nmap`, pega el contenido de `tests/fixtures/red_team/services.txt` y carga `services.xml` y `services.gnmap` del mismo directorio. Tras analizar, pregunta «¿Qué discrepancias hay?» o «¿Qué consta sobre el puerto 443?». La interfaz conserva los hechos en sesión mientras no cambien las entradas. La consulta usa filtros locales por palabras clave. La CLI vuelve a leer las entradas y omite la publicación cuando recibe `--question`.
+
+```powershell
+$lab = "tests/fixtures/red_team"
+python -m src.main red-team --scope "$lab/scope.json" `
+  --input nmap 192.0.2.10 "$lab/services.txt" `
+  --input nmap 192.0.2.10 "$lab/services.gnmap" `
+  --question "¿Qué discrepancias hay?"
+```
+
+Los ejemplos sintéticos discrepan sobre TCP/80. Los registros idénticos de TCP/443 se consolidan con sus referencias. Los hashes acreditan la identidad de los bytes revisados, sin probar que dos originales sean independientes. El motor recoge CVE expresas en notas, avisos compatibles y el atributo de salida de scripts XML de puerto. Una referencia puede incluir una negación o una corrección. La aplicabilidad requiere cotejar el inventario de parches. Los mapeos de [descubrimiento de servicios](https://attack.mitre.org/techniques/T1046/) y [cuentas de dominio](https://attack.mitre.org/techniques/T1087/002/) orientan la revisión de telemetría, sin reconstruir una intrusión a partir del inventario.

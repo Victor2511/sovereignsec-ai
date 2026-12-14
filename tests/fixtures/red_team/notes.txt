@@ -1,0 +1,3 @@
+Falta MFA en una cuenta administrativa pendiente de revisión.
+El certificado TLS está próximo a vencer.
+Permisos de lectura pendientes de cotejar con la matriz de roles.

@@ -1,7 +1,9 @@
 """CLI local de SovereignSec AI."""
 
 import argparse
+from dataclasses import asdict
 import getpass
+import json
 import sys
 from pathlib import Path
 
@@ -10,6 +12,10 @@ if not __package__:
 
 from src.graph.scenarios import SCENARIOS
 from src.agents.blue_team_case import add_case_evidence, answer_case, memory_plugins_for_question
+from src.agents.red_team_agent import analyze_exports, audit_exports, load_scope
+from src.red_team.advisor import answer_review
+from src.red_team.executor.tool_manager import check_kali_tools
+from src.red_team.tools import FORMATS
 from src.graph.workflow import EVIDENCE_LABELS, Evidence, build_workflow, create_runtime, run_workflow
 from src.runtime.profile_manager import load_profile
 from src.tools.endpoint_image import analyze_endpoint_image
@@ -104,9 +110,33 @@ def main(argv: list[str] | None = None) -> int:
     dfir.add_argument("--yara", type=Path)
     dfir.add_argument("--question")
     dfir.add_argument("--mode", choices=("auto", "field", "report"), default="auto")
+    audit = commands.add_parser("red-team", help="Consolidar exportaciones existentes sin tráfico de red.")
+    audit.add_argument("--scope", type=Path, required=True)
+    audit.add_argument("--input", nargs=3, action="append", required=True, metavar=("FORMATO", "ACTIVO", "ARCHIVO"),
+                       help="Repetible. Formatos admitidos · " + ", ".join(FORMATS))
+    audit.add_argument("--output", type=Path, default=Path("outputs/red_team"))
+    audit.add_argument("--question", help="Consultar los hechos de las entradas sin escribir un nuevo informe.")
+    audit.add_argument("--distro", help="Verificar los bytes por stdin en WSL. Por defecto se usa Python local.")
+    diagnostic = commands.add_parser("check_kali_tools", help="Comprobar integridad SHA-256 y jq.")
+    diagnostic.add_argument("--distro", default="kali-linux")
+    diagnostic.add_argument("--scope", type=Path)
+    diagnostic.add_argument("--install-jq", action="store_true", help="Requiere audit y auto_install en --scope.")
     options = parser.parse_args(argv)
 
     try:
+        if options.command == "check_kali_tools":
+            policy = load_scope(options.scope) if options.scope else None
+            result = check_kali_tools(options.distro, policy=policy, install_jq=options.install_jq)
+            print(json.dumps(result, default=asdict, ensure_ascii=False, indent=2))
+            return 0 if all(result[k] for k in ("local_sha256", "kali_sha256", "jq")) else 1
+        if options.command == "red-team":
+            if options.question is not None:
+                _, facts = analyze_exports(load_scope(options.scope), options.input, distro=options.distro)
+                print(answer_review(facts, options.question))
+                return 0
+            folder = audit_exports(load_scope(options.scope), options.input, options.output, distro=options.distro)
+            print(folder.resolve())
+            return 0
         if options.command == "dfir":
             return _dfir(options)
         profile = load_profile(getattr(options, "profile", None))
@@ -145,7 +175,11 @@ def main(argv: list[str] | None = None) -> int:
     except ForensicInputError as error:
         print(str(error), file=sys.stderr)
         return 1
-    except (OSError, ValueError, RuntimeError):
+    except (OSError, ValueError, RuntimeError) as exc:
+        if options.command in {"red-team", "check_kali_tools"}:
+            print(str(exc) if type(exc) is RuntimeError else
+                  "Revisa el alcance, la política, los archivos y el formato de las exportaciones.", file=sys.stderr)
+            return 1
         print("No se pudo completar la operación. Revisa el perfil, la evidencia y la memoria local.", file=sys.stderr)
         return 1
 

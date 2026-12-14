@@ -21,7 +21,16 @@ from src.tools.dfir_native import _kali, backend_path, bounded_command, forensic
 from src.tools.pcap_ingestor import ForensicInputError, MAX_EVIDENCE_BYTES
 
 MEMORY_PLUGINS = ("info", "pslist", "pstree", "cmdline", "netscan", "dlllist", "malfind", "svcscan", "modules", "filescan")
-DEFAULT_DUMP_PLUGINS = ("info", "pstree", "netscan", "svcscan", "pslist", "cmdline", "filescan")
+MEMORY_PLUGINS += ("process_review",)
+DEFAULT_DUMP_PLUGINS = ("info", "pstree", "netscan", "svcscan", "pslist", "cmdline", "filescan", "process_review")
+REVIEW_LABELS = {
+    "memory_profile": "Perfil compatible de Volatility 2", "kdbg": "KDBG virtual",
+    "hidden_process": "Proceso candidato a ocultación (ausente de pslist)",
+    "physical_process": "Offset físico de EPROCESS", "hidden_path": "Ruta del PEB",
+    "forward_process": "Destino de ActiveProcessLinks.Flink", "pool_tag": "PoolTag ASCII",
+    "pool_address": "Dirección física de PoolTag", "private_pe": "VAD privado ejecutable con PE",
+    "memory_family": "Familia candidata",
+}
 INITIAL_DUMP_PLUGINS = ("info",)
 _EXPORT_GUIDANCE = "También puedes aportar una exportación JSON/TSV del plugin."
 _SYMBOLS_GUIDANCE = "Configura DFIR_SYMBOLS_DIR o --memory-symbols con los símbolos de esa compilación de Windows."
@@ -97,6 +106,8 @@ def _rows(data: bytes):
 
 def _export_plugin(filename: str, row: dict) -> str:
     columns = {str(key).lower() for key in row}
+    if {"kind", "value", "pid"} <= columns:
+        return "process_review"
     markers = (
         ({"kernel base", "variable"}, "info"),
         ({"foreignaddr", "remoteaddr", "foreignport", "remoteport"}, "netscan"),
@@ -137,11 +148,14 @@ def parse_volatility(
     if plugin not in MEMORY_PLUGINS:
         raise ForensicInputError("Plugin de Volatility no compatible.")
     evidence.limitations.append(f"Fuente de memoria: exportación de Volatility 3 windows.{plugin}.")
+    info = {}
     for number, row in enumerate(rows, 1):
         if number > 5000:
             evidence.limitations.append("Se examinaron las primeras 5000 filas de la exportación.")
             break
         ref = f"windows.{plugin}, fila {number}"
+        if plugin == "process_review":
+            ref = f"process_review.ProcessReview, fila {number}"
         pid = row.get("PID")
         pid = str(pid) if isinstance(pid, (int, str)) and re.fullmatch(r"[0-9]{1,10}", str(pid)) else None
         if pid is not None:
@@ -149,11 +163,33 @@ def parse_volatility(
         timestamp = _utc(row.get("CreateTime") or row.get("Created"))
         if plugin == "info":
             label = str(row.get("Variable", "")).strip().lower()
+            info[label] = str(row.get("Value", "")), number
+            if label in {"kddebuggerdatablock", "kdbg"}:
+                try:
+                    address = int(str(row.get("Value")), 0)
+                    if address > 0:
+                        evidence.add("kdbg", hex(address), ref + " · KdDebuggerDataBlock")
+                except ValueError:
+                    pass
             kernel = row.get("Value") if label == "kernel base" else row.get("Kernel Base")
             if isinstance(kernel, int) and not isinstance(kernel, bool):
                 kernel = hex(kernel)
             if isinstance(kernel, str) and re.fullmatch(r"0[xX][0-9a-fA-F]+", kernel):
                 evidence.add("kernel_base", kernel, ref)
+            continue
+        if plugin == "process_review":
+            kind = row.get("Kind")
+            value = row.get("Value")
+            if pid and isinstance(kind, str) and kind in REVIEW_LABELS and kind not in {"memory_profile", "kdbg"}:
+                if kind == "private_pe":
+                    if not isinstance(value, str) or not re.fullmatch(r"0x[\da-fA-F]{1,16}-0x[\da-fA-F]{1,16}", value):
+                        continue
+                    start, end = (int(v, 16) for v in value.split("-"))
+                    if end < start:
+                        continue
+                    value = f"{end-start+1:#x} bytes · {value} · fin - inicio {end-start:#x}"
+                evidence.add(kind, value, ref, pid=pid,
+                             certainty="inferred" if kind in {"hidden_process", "memory_family"} else "observed")
             continue
         if pid is not None:
             evidence.add("pid", pid, ref, pid=pid, timestamp=timestamp)
@@ -173,10 +209,18 @@ def parse_volatility(
             if kind in {"module_base", "memory_region"} and isinstance(value, int) and not isinstance(value, bool):
                 value = hex(value)
             evidence.add(kind, value, ref, pid=pid, timestamp=timestamp)
+    if "ntbuildlab" in info:
+        build, number = info["ntbuildlab"]
+        match = re.search(r"\.(amd64|x86)\w*\.win([78])sp(\d+)\b", build.replace("_", " "), re.I)
+        if match and info.get("ntproducttype", ("NtProductWinNt",))[0] == "NtProductWinNt":
+            arch = "x64" if match[1].lower() == "amd64" else "x86"
+            evidence.add("memory_profile", f"Win{match[2]}SP{match[3]}{arch}",
+                         f"windows.info, fila {number} · NTBuildLab {build}", certainty="inferred")
     return evidence.finish()
 
 
 _DUMP_PLUGINS = {
+    "process_review": "process_review.ProcessReview",
     "info": "windows.info.Info", "pstree": "windows.pstree.PsTree",
     "netscan": "windows.netscan.NetScan", "svcscan": "windows.svcscan.SvcScan",
     "pslist": "windows.pslist.PsList", "cmdline": "windows.cmdline.CmdLine",
@@ -223,7 +267,7 @@ def register_memory_dump(path: str | Path, *, root: Path | None = None) -> Memor
     if root is not None and not path.is_relative_to(root):
         raise ForensicInputError("El volcado debe estar dentro de la carpeta local de evidencia configurada.")
     stat = path.stat()
-    if not path.is_file() or path.suffix.lower() != ".mem" or stat.st_size == 0:
+    if not path.is_file() or path.suffix.lower() not in {".mem", ".vmem"} or stat.st_size == 0:
         raise ForensicInputError("El volcado está vacío o no es un archivo regular.")
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -260,7 +304,7 @@ def analyze_memory_dump(
     in_kali = is_kali_command(command)
     backend = "WSL · Kali (kali-linux)" if in_kali else "Local"
     cache_dir = cache_dir if cache_dir is not None else PROJECT_ROOT / "data" / "dfir_cache"
-    identity = hashlib.sha256(f"v1|{symbols}|{command}".encode()).hexdigest()[:16]
+    identity = hashlib.sha256(f"v3|{symbols}|{command}".encode()).hexdigest()[:16]
     with tempfile.TemporaryDirectory(prefix="sovereignsec-memory-") as scratch:
         config = Path(scratch) / "vol.json"
         config.write_text("{}", encoding="utf-8")
@@ -268,7 +312,8 @@ def analyze_memory_dump(
             entry = _DUMP_PLUGINS[plugin]
             if progress:
                 progress(plugin)
-            cached = cache_dir / f"{dump.sha256}-{identity}-{plugin}.json"
+            cache_plugin = "process_review_v2" if plugin == "process_review" else plugin
+            cached = cache_dir / f"{dump.sha256}-{identity}-{cache_plugin}.json"
             try:
                 if cached.is_file() and cached.stat().st_size <= MAX_EVIDENCE_BYTES:
                     fields = json.loads(cached.read_text(encoding="utf-8"))
@@ -290,6 +335,8 @@ def analyze_memory_dump(
                         "-c", backend_path(command, config), "-q", "-r", "json", "-f", backend_path(command, dump.path)]
                 if symbols is not None:
                     argv.extend(["-s", backend_path(command, symbols)])
+                if plugin == "process_review":
+                    argv.extend(["-p", backend_path(command, Path(__file__).resolve().parent / "vol_plugins")])
                 with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
                     run = subprocess.run([*argv, entry], cwd=None if in_kali else scratch, stdin=subprocess.DEVNULL,
                                          stdout=output, stderr=errors, shell=False, timeout=host_timeout)
@@ -313,6 +360,10 @@ def analyze_memory_dump(
                                      f"Comprueba la instalación de ese backend y que el plugin esté disponible. {_EXPORT_GUIDANCE}")
                     continue
                 if not data.strip() or data.strip() == b"[]":
+                    if plugin == "process_review" and data.strip() == b"[]":
+                        notes.append(f"{context} no encontró candidatos con la comprobación de EPROCESS x64. "
+                                     "La cobertura depende de las páginas disponibles y la estructura del kernel.")
+                        continue
                     notes.append(f"{context} no produjo filas. Comprueba el alcance del volcado. {_EXPORT_GUIDANCE}")
                     continue
                 parsed = parse_volatility(data, dump.name, plugin)

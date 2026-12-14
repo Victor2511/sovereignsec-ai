@@ -17,7 +17,7 @@ from src.tools.elf_forensics import LABELS as ELF_LABELS
 from src.tools.endpoint_image import INTENTS as ENDPOINT_INTENTS, LABELS as ENDPOINT_LABELS
 from src.tools.dfir_evidence import MAX_CASE_BYTES, MAX_CASE_FILES, CaseEvidence
 from src.tools.dfir_native import tool_inventory
-from src.tools.memory_forensics import DEFAULT_DUMP_PLUGINS, memory_diagnostics
+from src.tools.memory_forensics import DEFAULT_DUMP_PLUGINS, REVIEW_LABELS, memory_diagnostics
 from src.tools.network_forensics import is_suspicious_domain, normalize_domain
 from src.tools.pcap_ingestor import ForensicInputError
 
@@ -67,7 +67,7 @@ _REPORT = re.compile(r"\b(?:informe(?: forense)?|reporte completo|analisis detal
 _CLOCK = {"flow", "process", "network_process", "domain", "http_method", "unc_path", "http_filename",
           "memory_region", "shell_banner", "reverse_port", "callback_port"}
 _PRIVATE = re.compile(r"\[REDACTED_[A-Z_]+\]")
-_FILE = re.compile(r"(?<![\w.-])([\w.-]+\.(?:pcapng?|mem|exe|dll|bin|json|apx|aspx|ashx|php|jsp|ps1|vbs|vbe|js|jse|hta|bat|cmd|wsf|msi))(?![\w.-])", re.I)
+_FILE = re.compile(r"(?<![\w.-])([\w.-]+\.(?:pcapng?|v?mem|exe|dll|bin|json|apx|aspx|ashx|php|jsp|ps1|vbs|vbe|js|jse|hta|bat|cmd|wsf|msi))(?![\w.-])", re.I)
 _SUMMARY = re.compile(r"\b(?:que (?:encontraste|detectaste|viste)|que hay|hallazgos|resum(?:e|en)|what did you find)\b")
 _VERDICT = re.compile(r"\b(?:malware|malicios[oa]|sospechos[oa]|malicious|suspicious)\b")
 _VERDICT_REQUEST = re.compile(r"\b(?:veredicto|triaje|malware confirmado|confirma(?:r)? que sea malware|"
@@ -151,7 +151,7 @@ def _overlaps(case):
 
 def _known_sources(question: str) -> set[str]:
     patterns = {"network": r"\b(?:pcapng?|captura)\b",
-                "memory": r"\b(?:memoria|volcado|memdump|volatility|netscan|pslist|pstree|cmdline|filescan|svcscan)\b|\.mem\b",
+                "memory": r"\b(?:memoria|volcado|memdump|volatility|netscan|pslist|pstree|cmdline|filescan|svcscan)\b|\.v?mem\b",
                 "sample": r"\b(?:muestra|binario|sample)\b"}
     return {source for source, pattern in patterns.items() if re.search(pattern, question)}
 
@@ -392,9 +392,31 @@ def _named_artifact(case, names: list[str], *, contents: bool = False) -> str:
     return "\n".join(lines)
 
 
+def _review_kind(query):
+    if re.search(r"\bkdbg\b|kddebuggerdatablock", query):
+        return "kdbg"
+    if re.search(r"\b(profile|perfil)\b", query):
+        return "memory_profile"
+    if re.search(r"pool[ _-]?tag|etiqueta (?:del? )?pool", query):
+        return "pool_address" if re.search(r"address|direccion|offset|fisic|physical", query) else "pool_tag"
+    if re.search(r"flink|forward link|enlace (?:hacia |de )?(?:adelante|avance|siguiente)|activeprocesslinks", query):
+        return "forward_process"
+    if re.search(r"\bvads?\b|(?:pe|ejecutable)s? (?:inyect|inject)", query):
+        return "private_pe"
+    if re.search(r"(?:offset|desplazamiento|direccion|address).*(?:fisic|physical)|physical offset", query):
+        return "physical_process"
+    if re.search(r"hidden|ocult|desvinculad|unlinked|dkom", query):
+        return "hidden_path" if re.search(r"path|ruta", query) else "hidden_process"
+    if re.search(r"which malware|what malware|que malware|familia|malware family", query):
+        return "memory_family"
+    return None
+
+
 def memory_plugins_for_question(question: str, mode: CaseMode) -> tuple[str, ...]:
     query = _fold(question)
     report = mode == "report" or (mode == "auto" and _REPORT.search(query))
+    if not report and (kind := _review_kind(query)):
+        return ("info",) if kind in {"memory_profile", "kdbg"} else ("process_review",)
     if not report and _known_sources(query) == {"network"} and not re.search(r"\b(?:pid|process|proceso)\b", query):
         return ()
     routes = (
@@ -420,6 +442,26 @@ def memory_plugins_for_question(question: str, mode: CaseMode) -> tuple[str, ...
 def _memory_field(case, query: str, focus_pid: str | None) -> CaseAnswer | None:
     """Ordena filas observadas y conserva juntas las columnas del mismo plugin."""
     intent = _FILE.sub(" ", query)
+    if kind := _review_kind(intent):
+        requested_pid = re.search(r"\bpid\s*[:=]?\s*(\d+)", intent)
+        hits = [(item, fact) for item, fact in _all(case) if item.source == "memory"
+                and fact.kind == kind and (not requested_pid or fact.pid == requested_pid[1])]
+        if hits:
+            if kind == "private_pe":
+                hits.sort(key=lambda pair: int(pair[1].value.split()[0], 16), reverse=True)
+            values = list(dict.fromkeys(fact.value for _, fact in hits))
+            lines = [f"{REVIEW_LABELS[kind]} · {values[0]}"]
+            for item, fact in hits[:12]:
+                status = "Inferido" if fact.certainty == "inferred" else "Observado"
+                detail = f"{fact.value} · " if len(values) > 1 else ""
+                lines.append(f"- {detail}{status} · {_reference(item, fact)}")
+            if kind == "private_pe":
+                lines.append("Tamaño inclusivo del VAD. Las cabeceras PE en memoria privada ejecutable son indicios de inyección.")
+            return CaseAnswer("\n".join(lines), "field", hits[0][1].pid or focus_pid)
+        if all(item.source == "memory" for item in case) and any(item.disk_backed for item in case):
+            notes = list(dict.fromkeys(note for item in case for note in memory_diagnostics(item)))
+            return CaseAnswer("\n".join([REVIEW_LABELS[kind] + " · sin evidencia suficiente.", *notes[:3]]),
+                              "field", focus_pid)
     shell = bool(re.search(r"\b(?:reverse shell|shell inversa)\b", intent))
     parent = bool(re.search(r"\b(?:ppid|padre)\b", intent))
     if re.search(r"\b(?:kernel|nucleo|malfind|inyeccion|dlllist|modules)\b", intent) or (parent and not shell):
@@ -667,7 +709,7 @@ def _network_artifact_answer(case, intent, filenames, focus_pid):
     if not (pe_time or ip or url or domain or dropped or lolbin or payload):
         return None
     observed = _all(case)
-    keys = {name.casefold() for name in filenames if not name.lower().endswith((".pcap", ".pcapng", ".json", ".mem"))}
+    keys = {name.casefold() for name in filenames if not name.lower().endswith((".pcap", ".pcapng", ".json", ".mem", ".vmem"))}
     keys.update(re.findall(r"\b[\w-]+\.(?:txt|jpe?g|png|dat)\b", intent))
     paths = [(item, fact) for item, fact in observed if fact.kind in {
         "http_filename", "smb_filename", "http_path", "http_exchange", "http_header_exchange",
@@ -987,7 +1029,7 @@ def _answer_case(
                   any(fact.kind == "unpacked_name" and fact.value.casefold() in file_keys for fact in item.observations))
     loaded = {item.name.casefold() for item in named} | (copy_keys & file_keys)
     missing_source = next((name for name in filenames
-                           if name.lower().endswith((".pcap", ".pcapng", ".json", ".mem"))
+                           if name.lower().endswith((".pcap", ".pcapng", ".json", ".mem", ".vmem"))
                            and name.casefold() not in loaded), None)
     if missing_source:
         return CaseAnswer("El archivo nombrado no está incorporado al caso.", "field", focus_pid)
@@ -998,7 +1040,7 @@ def _answer_case(
         if by_type:
             case = tuple(item for item in case if item.source in by_type)
     verdict = bool(_VERDICT.search(query))
-    artifacts = [name for name in filenames if not name.lower().endswith((".pcap", ".pcapng", ".json", ".mem"))
+    artifacts = [name for name in filenames if not name.lower().endswith((".pcap", ".pcapng", ".json", ".mem", ".vmem"))
                  and name.casefold() not in loaded]
     if mode == "report" or (mode == "auto" and _REPORT.search(query)):
         if filenames and not named and not artifacts:
@@ -1023,7 +1065,10 @@ def _answer_case(
     implicit_memory = not known_sources and not named and (
         all(item.source == "memory" for item in case) or shell_context and any(item.source == "memory" for item in case)
     )
-    if memory_selected or (case and implicit_memory):
+    if memory_selected or (case and implicit_memory) or (
+        _review_kind(intent) and any(item.source == "memory" for item in case)
+        and (all(item.source == "memory" for item in case) or "memory" in intent)
+    ):
         if memory_answer := _memory_field(case, query, focus_pid):
             return memory_answer
     if "network" not in known_sources and (not artifacts or any(
@@ -1661,6 +1706,15 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
             certainty = "Observado" if fact.certainty == "observed" else "Inferido"
             lines.append(f"- {sample_labels[fact.kind]} · {_md(fact.value)} · {certainty} · {_md(_reference(item, fact))}")
         lines.append("La extracción estática conserva la procedencia de los bytes. Las escrituras, las tareas registradas y el impacto requieren telemetría.")
+    review = [(item, fact) for item, fact in observed if item.source == "memory" and fact.kind in REVIEW_LABELS]
+    if review:
+        lines.extend(("", "### Memoria · estructuras del kernel y procesos"))
+        for item, fact in review[:48]:
+            status = "Inferido" if fact.certainty == "inferred" else "Observado"
+            lines.append(f"- {REVIEW_LABELS[fact.kind]} · {_md(fact.value)} · {status} · {_md(_reference(item, fact))}")
+        if any(f.kind == "hidden_process" for _, f in review):
+            lines.append("Contrasta los procesos fuera de la lista activa con registros de creación y salida. "
+                         "Comprueba las regiones privadas ejecutables antes de atribuir inyección o manipulación del kernel.")
     if memory_signals:
         lines.extend(("", "### Evidencia de memoria destacada"))
         lines.extend(f"- {memory_line(item, facts)}" for item, facts in memory_signals[:8])

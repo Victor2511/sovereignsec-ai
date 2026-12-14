@@ -1,0 +1,5 @@
+Nmap scan report for 192.0.2.10
+Host is up.
+PORT    STATE  SERVICE VERSION
+443/tcp open   https   Example 1.0
+80/tcp  closed http

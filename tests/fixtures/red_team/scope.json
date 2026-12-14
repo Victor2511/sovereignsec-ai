@@ -1,0 +1,5 @@
+{
+  "profile": "audit",
+  "assets": ["192.0.2.10", "app.example.test"],
+  "auto_install": false
+}

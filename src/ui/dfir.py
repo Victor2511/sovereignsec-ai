@@ -89,9 +89,18 @@ def _run_memory_plugins(case, plugins):
 
 
 def show_dfir_case(profile=None) -> None:
-    st.subheader("Caso Blue Team")
-    st.caption("PCAP y PCAPNG, volcados de memoria, exportaciones de Volatility y análisis estático de muestras.")
-    st.button("Cerrar y limpiar caso", on_click=_clear_case, key="dfir_clear")
+    header_left, header_right = st.columns([5, 1])
+    header_left.header("Caso Blue Team · DFIR y captura")
+    header_right.button("Limpiar caso", on_click=_clear_case, key="dfir_clear", use_container_width=True)
+    st.markdown(
+        """
+        <div class="ss-banner">
+            <strong>Investigación local DFIR:</strong> analiza PCAP y PCAPNG, volcados de memoria, exportaciones de
+            Volatility 3 y muestras estáticas con trazabilidad y reportes forenses.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
     generation = st.session_state.get("dfir_generation", 0)
     case = st.session_state.get("dfir_sources", ())
     with st.expander("Entorno de análisis"):
@@ -99,14 +108,18 @@ def show_dfir_case(profile=None) -> None:
             with st.spinner("Comprobando herramientas disponibles…"):
                 st.session_state["dfir_inventory_tools"] = tool_inventory()
         if inventory := st.session_state.get("dfir_inventory_tools"):
-            st.dataframe([{"Herramienta": tool, "Entorno": location} for tool, location in inventory.items()], hide_index=True)
+            st.dataframe(
+                [{"Herramienta": tool, "Entorno": location} for tool, location in inventory.items()],
+                hide_index=True,
+                use_container_width=True,
+            )
     with st.expander("Añadir evidencia", expanded=not case):
         with st.form("dfir_ingestion"):
             capture = st.file_uploader("Captura", type=["pcap", "pcapng"], key=f"dfir_capture_{generation}")
             stream_mib = st.selectbox("Límite por mensaje TCP (MiB)", (0.5, 1, 2, 4), index=2, key="dfir_stream_mib")
-            memory = st.file_uploader("Volcado de memoria (.mem, hasta 25 MiB)", type=["mem"], key=f"dfir_memory_{generation}")
+            memory = st.file_uploader("Volcado de memoria (.mem o .vmem, hasta 25 MiB)", type=["mem", "vmem"], key=f"dfir_memory_{generation}")
             image_path = st.text_input("Ruta local de imagen lógica (.ad1)", key=f"dfir_image_{generation}")
-            dump_path = st.text_input("Ruta local de un volcado .mem grande", key=f"dfir_dump_path_{generation}")
+            dump_path = st.text_input("Ruta local de un volcado grande (.mem o .vmem)", key=f"dfir_dump_path_{generation}")
             st.caption("El análisis empieza con windows.info y selecciona otros plugins según la consulta.")
             memory_exports = st.file_uploader(
                 "Exportaciones de Volatility 3 (JSON o TSV)", type=["json", "tsv", "txt"],
@@ -131,7 +144,7 @@ def show_dfir_case(profile=None) -> None:
                 if not (capture or memory or memory_exports or sample or dump_path.strip() or image_path.strip()):
                     raise ForensicInputError("Selecciona al menos un archivo de evidencia.")
                 if memory is not None and dump_path.strip():
-                    raise ForensicInputError("Selecciona un volcado .mem por carga o por ruta local.")
+                    raise ForensicInputError("Selecciona un volcado .mem o .vmem por carga o por ruta local.")
                 if sample is None and (rules or copy or intelligence or any(reverse_uploads.values())):
                     raise ForensicInputError("Adjunta la muestra original junto a sus archivos complementarios.")
                 with st.status("Extrayendo observaciones…") as status:
@@ -215,11 +228,23 @@ def show_dfir_case(profile=None) -> None:
     if case:
         report = render_case_report(case)
         with downloads:
-            st.dataframe([
-                {"Fuente": source.source, "Archivo": source.name, "SHA-256": source.sha256,
-                 "Observaciones": len(source.observations)}
-                for source in case
-            ], hide_index=True)
+            total_obs = sum(len(source.observations) for source in case)
+            metrics = st.columns(2)
+            metrics[0].metric("Fuentes incorporadas", len(case))
+            metrics[1].metric("Observaciones totales", total_obs)
+            st.dataframe(
+                [
+                    {
+                        "Fuente": source.source,
+                        "Archivo": source.name,
+                        "SHA-256": source.sha256,
+                        "Observaciones": len(source.observations),
+                    }
+                    for source in case
+                ],
+                hide_index=True,
+                #use_container_width=True,
+            )
             st.download_button(
                 "Descargar inventario saneado",
                 json.dumps([asdict(source) for source in case], ensure_ascii=False, indent=2),
