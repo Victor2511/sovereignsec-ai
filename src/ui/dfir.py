@@ -24,6 +24,7 @@ from src.tools.pcap_ingestor import ForensicInputError, MAX_EVIDENCE_BYTES
 from src.tools.reverse_exports import MAX_REVERSE_EXPORT_BYTES, REVERSE_TOOLS
 from src.tools.sample_forensics import MAX_YARA_BYTES, analyze_sample
 from src.tools.sample_intelligence import sample_hash_inventory
+from src.ui.design import page_intro, panel_title
 
 
 def _clear_case() -> None:
@@ -89,56 +90,56 @@ def _run_memory_plugins(case, plugins):
 
 
 def show_dfir_case(profile=None) -> None:
-    header_left, header_right = st.columns([5, 1])
-    header_left.header("Caso Blue Team · DFIR y captura")
-    header_right.button("Limpiar caso", on_click=_clear_case, key="dfir_clear", use_container_width=True)
-    st.markdown(
-        """
-        <div class="ss-banner">
-            <strong>Investigación local DFIR:</strong> analiza PCAP y PCAPNG, volcados de memoria, exportaciones de
-            Volatility 3 y muestras estáticas con trazabilidad y reportes forenses.
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    page_intro("Caso Blue Team", "Reúne las fuentes del caso, consulta los hallazgos y genera el informe forense.")
     generation = st.session_state.get("dfir_generation", 0)
     case = st.session_state.get("dfir_sources", ())
-    with st.expander("Entorno de análisis"):
-        if st.button("Detectar herramientas locales y de Kali", key="dfir_tools"):
-            with st.spinner("Comprobando herramientas disponibles…"):
-                st.session_state["dfir_inventory_tools"] = tool_inventory()
-        if inventory := st.session_state.get("dfir_inventory_tools"):
-            st.dataframe(
-                [{"Herramienta": tool, "Entorno": location} for tool, location in inventory.items()],
-                hide_index=True,
-                use_container_width=True,
-            )
-    with st.expander("Añadir evidencia", expanded=not case):
-        with st.form("dfir_ingestion"):
-            capture = st.file_uploader("Captura", type=["pcap", "pcapng"], key=f"dfir_capture_{generation}")
-            stream_mib = st.selectbox("Límite por mensaje TCP (MiB)", (0.5, 1, 2, 4), index=2, key="dfir_stream_mib")
-            memory = st.file_uploader("Volcado de memoria (.mem o .vmem, hasta 25 MiB)", type=["mem", "vmem"], key=f"dfir_memory_{generation}")
-            image_path = st.text_input("Ruta local de imagen lógica (.ad1)", key=f"dfir_image_{generation}")
-            dump_path = st.text_input("Ruta local de un volcado grande (.mem o .vmem)", key=f"dfir_dump_path_{generation}")
-            st.caption("El análisis empieza con windows.info y selecciona otros plugins según la consulta.")
-            memory_exports = st.file_uploader(
-                "Exportaciones de Volatility 3 (JSON o TSV)", type=["json", "tsv", "txt"],
-                accept_multiple_files=True, key=f"dfir_memory_exports_{generation}",
-                help="Se detecta el plugin por las columnas o el nombre del archivo, por ejemplo windows.netscan.tsv.",
-            )
-            sample = st.file_uploader("Muestra para análisis estático", key=f"dfir_sample_{generation}")
-            zip_password = st.text_input("Contraseña del ZIP (opcional)", type="password",
-                                         key=f"dfir_zip_password_{generation}")
-            intelligence = st.file_uploader("Indicadores de inteligencia por hash (JSON opcional)", type=["json"],
-                                            key=f"dfir_sample_intel_{generation}")
-            copy = st.file_uploader("Copia descomprimida (opcional)", key=f"dfir_unpacked_{generation}")
-            reverse_uploads = {
-                tool: st.file_uploader(f"Exportación JSON de {tool} (opcional)", type=["json"],
-                                       key=f"dfir_{tool.lower()}_{generation}")
-                for tool in REVERSE_TOOLS
-            }
-            rules = st.file_uploader("Reglas YARA locales (opcional)", type=["yar", "yara"], key=f"dfir_yara_{generation}")
-            ingest = st.form_submit_button("Incorporar archivos", type="primary")
+    with st.container(key="blue_panel", border=True):
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+            panel_title("folder_open", "Evidencias del caso")
+            st.button("Limpiar caso", on_click=_clear_case, key="dfir_clear", icon=":material/restart_alt:")
+        with st.expander("Añadir evidencia", expanded=not case, icon=":material/add_circle:"):
+            with st.form("dfir_ingestion", border=False):
+                network, ram, samples, disk = st.tabs(("Red", "Memoria", "Muestras", "Imagen de disco"))
+                with network:
+                    capture = st.file_uploader("Captura de red (.pcap o .pcapng)", type=["pcap", "pcapng"],
+                                               key=f"dfir_capture_{generation}")
+                    stream_mib = st.selectbox("Límite por mensaje TCP (MiB)", (0.5, 1, 2, 4), index=2, key="dfir_stream_mib")
+                with ram:
+                    memory = st.file_uploader("Volcado de memoria (.mem o .vmem, hasta 25 MiB)", type=["mem", "vmem"],
+                                              key=f"dfir_memory_{generation}")
+                    dump_path = st.text_input("Ruta local de un volcado grande (.mem o .vmem)", key=f"dfir_dump_path_{generation}")
+                    st.caption("El análisis empieza con windows.info y selecciona otros plugins según la consulta.")
+                    memory_exports = st.file_uploader(
+                        "Exportaciones de Volatility 3 (JSON o TSV)", type=["json", "tsv", "txt"],
+                        accept_multiple_files=True, key=f"dfir_memory_exports_{generation}",
+                        help="Se detecta el plugin por las columnas o el nombre del archivo, por ejemplo windows.netscan.tsv.",
+                    )
+                with samples:
+                    sample = st.file_uploader("Muestra para análisis estático", key=f"dfir_sample_{generation}")
+                    zip_password = st.text_input("Contraseña del ZIP (opcional)", type="password",
+                                                 key=f"dfir_zip_password_{generation}")
+                    with st.expander("Archivos complementarios · opcional"):
+                        intelligence = st.file_uploader("Indicadores de inteligencia por hash (JSON)", type=["json"],
+                                                        key=f"dfir_sample_intel_{generation}")
+                        copy = st.file_uploader("Copia descomprimida", key=f"dfir_unpacked_{generation}")
+                        reverse_uploads = {
+                            tool: st.file_uploader(f"Exportación JSON de {tool}", type=["json"],
+                                                  key=f"dfir_{tool.lower()}_{generation}")
+                            for tool in REVERSE_TOOLS
+                        }
+                        rules = st.file_uploader("Reglas YARA locales", type=["yar", "yara"], key=f"dfir_yara_{generation}")
+                with disk:
+                    image_path = st.text_input("Ruta local de imagen lógica (.ad1)", key=f"dfir_image_{generation}")
+                st.caption("Puedes combinar archivos de varias pestañas antes de incorporarlos.")
+                ingest = st.form_submit_button("Incorporar archivos", type="primary", icon=":material/add:")
+        with st.expander("Entorno de análisis", icon=":material/tune:"):
+            st.caption(f"Perfil {profile or 'full'} · Puedes cambiarlo en Auditoría.")
+            if st.button("Detectar herramientas locales y de Kali", key="dfir_tools"):
+                with st.spinner("Comprobando herramientas disponibles…"):
+                    st.session_state["dfir_inventory_tools"] = tool_inventory()
+            if inventory := st.session_state.get("dfir_inventory_tools"):
+                st.dataframe([{"Herramienta": tool, "Entorno": location} for tool, location in inventory.items()],
+                             hide_index=True, width="stretch")
         if ingest:
             try:
                 if not (capture or memory or memory_exports or sample or dump_path.strip() or image_path.strip()):
@@ -209,11 +210,13 @@ def show_dfir_case(profile=None) -> None:
             st.number_input("Plazo por plugin (segundos)", 30, 900, 300, step=30, key="dfir_memory_timeout")
             if st.button("Reintentar análisis de memoria", key="dfir_retry_memory"):
                 retry_plugins = st.session_state.pop("dfir_memory_attempts", ())
-    mode = st.selectbox("Modo de respuesta", ["auto", "field", "report"], key="dfir_mode",
-                        format_func={"auto": "Automático", "field": "Campo", "report": "Informe forense"}.__getitem__)
+    with st.container(key="blue_questions", border=True):
+        panel_title("forum", "Consultas del caso")
+        mode = st.selectbox("Modo de respuesta", ["auto", "field", "report"], key="dfir_mode",
+                            format_func={"auto": "Automático", "field": "Campo", "report": "Informe forense"}.__getitem__)
+        question = st.chat_input("Pregunta sobre el caso", key="dfir_question", max_chars=2000)
     report_preview = st.container()
     history = st.session_state.get("dfir_history", [])
-    question = st.chat_input("Pregunta sobre el caso", key="dfir_question", max_chars=2000)
     case = _run_memory_plugins(case, (*INITIAL_DUMP_PLUGINS, *retry_plugins,
                                       *memory_plugins_for_question(question or "", mode)))
     if question:
@@ -243,26 +246,26 @@ def show_dfir_case(profile=None) -> None:
                     for source in case
                 ],
                 hide_index=True,
-                #use_container_width=True,
             )
-            st.download_button(
-                "Descargar inventario saneado",
-                json.dumps([asdict(source) for source in case], ensure_ascii=False, indent=2),
-                "caso-blue-team.json", "application/json", key="dfir_inventory",
-            )
-            if hashes := sample_hash_inventory(case):
-                st.download_button("Descargar huellas de muestras",
-                                   json.dumps(hashes, ensure_ascii=False, indent=2),
-                                   "huellas-blue-team.json", "application/json", key="dfir_sample_hashes")
+            with st.container(horizontal=True):
+                if not has_dump or set(DEFAULT_DUMP_PLUGINS).issubset(st.session_state.get("dfir_memory_attempts", ())):
+                    st.download_button(
+                        "Descargar informe forense", report, "informe-blue-team.md", "text/markdown", key="dfir_active_report",
+                    )
+                st.download_button(
+                    "Descargar inventario saneado",
+                    json.dumps([asdict(source) for source in case], ensure_ascii=False, indent=2),
+                    "caso-blue-team.json", "application/json", key="dfir_inventory",
+                )
+                if hashes := sample_hash_inventory(case):
+                    st.download_button("Descargar huellas de muestras",
+                                       json.dumps(hashes, ensure_ascii=False, indent=2),
+                                       "huellas-blue-team.json", "application/json", key="dfir_sample_hashes")
             for item in case:
                 if item.source == "memory" and item.disk_backed and not item.observations:
                     st.warning(f"{item.name} · El análisis de memoria no produjo observaciones.")
                     for note in memory_diagnostics(item):
                         st.text(note)
-            if not has_dump or set(DEFAULT_DUMP_PLUGINS).issubset(st.session_state.get("dfir_memory_attempts", ())):
-                st.download_button(
-                    "Descargar informe forense", report, "informe-blue-team.md", "text/markdown", key="dfir_active_report",
-                )
         if mode == "report":
             report_preview.markdown(report)
 

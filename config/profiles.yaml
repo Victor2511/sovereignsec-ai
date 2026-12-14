@@ -5,7 +5,7 @@ profiles:
     max_concurrent_agents: 3
     max_context_tokens: 16384
     rag_top_k: 6
-    default_ollama_model: "qwen3-coder:30b"
+    default_ollama_model: "pentest-coder:latest"
     enable_deep_classifiers: true
 
   lite:

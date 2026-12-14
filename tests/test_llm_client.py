@@ -21,7 +21,7 @@ def test_default_ollama_receives_redacted_text_and_full_settings():
         assert str(request.url) == "http://localhost:11434/api/generate"
         assert "Authorization" not in request.headers
         assert json.loads(request.content) == {
-            "model": "qwen3-coder:30b",
+            "model": "pentest-coder:latest",
             "prompt": "Contacto: [REDACTED_EMAIL]",
             "stream": False,
             "options": {"num_ctx": 16384},

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 150" fill="none">
+  <defs>
+    <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse">
+      <circle cx="7" cy="7" r="1" fill="#87ade9" opacity=".55"/>
+    </pattern>
+    <radialGradient id="glow">
+      <stop stop-color="#cde2ff"/>
+      <stop offset="1" stop-color="#e4efff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fade">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".45" stop-color="white"/>
+      <stop offset=".88" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="edges"><path fill="url(#fade)" d="M0 0h460v150H0z"/></mask>
+    <linearGradient id="blue" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#62b1ff"/>
+      <stop offset=".56" stop-color="#2778fa"/>
+      <stop offset="1" stop-color="#0a47ca"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="1" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#c6e1ff"/>
+    </linearGradient>
+    <path id="plate" d="M261 62q7-3 14 0l61 26q7 4 0 8l-61 26q-7 3-14 0l-61-26q-7-4 0-8z"/>
+  </defs>
+  <ellipse cx="262" cy="85" rx="195" ry="65" fill="url(#glow)"/>
+  <g mask="url(#edges)">
+    <path fill="url(#dots)" d="M0 18h460v112H0z"/>
+    <g stroke="#a9cbff" stroke-width="1.2">
+      <path d="M0 80h104l18-18h42l31 31h26M50 37h85l14 14h40l25 25h32M65 110h74l18-18h20l20 20h49M322 77h23l32-32h47l23-23M309 105h58l17 17h72M313 90h57l17-17h73"/>
+      <path d="M188 31h29l23 23m49 11 37-37h26M77 124h86m236-34h60"/>
+    </g>
+    <g stroke="#629ff6" stroke-width="1.5" fill="white">
+      <circle cx="135" cy="37" r="3"/><circle cx="104" cy="80" r="3"/>
+      <circle cx="163" cy="124" r="3"/><circle cx="352" cy="28" r="3"/>
+      <circle cx="399" cy="90" r="3"/><circle cx="367" cy="105" r="3"/>
+    </g>
+  </g>
+  <use href="#plate" y="16" fill="#d9eaff" stroke="#9fc7ff"/>
+  <use href="#plate" y="8" fill="#c2dcff" stroke="#8cb8ff"/>
+  <use href="#plate" fill="url(#glass)" stroke="#fff" stroke-width="2"/>
+  <ellipse cx="268" cy="99" rx="37" ry="9" fill="#7faef5" opacity=".3"/>
+  <path d="M273 13 314 30v23q0 35-41 56-41-21-41-56V30z" fill="#88bbff" stroke="white" stroke-width="2"/>
+  <path d="M267 13 308 30v23q0 35-41 56-41-21-41-56V30z" fill="url(#blue)" stroke="#fff" stroke-width="2"/>
+  <path d="M267 21 301 35v18q0 29-34 48-34-19-34-48V35z" stroke="#fff" opacity=".55"/>
+  <path d="M267 22v78q-33-19-33-47V36z" fill="#fff" opacity=".12"/>
+  <path d="m250 58 12 12 23-26" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
