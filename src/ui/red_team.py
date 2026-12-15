@@ -1,141 +1,409 @@
-"""Revisión defensiva y asistencia táctica sobre evidencias aportadas."""
+"""Asistente Red Team unificado: alcance/contexto ligero, chat con pentest-coder y generación de reporte."""
 from hashlib import sha256
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
 
 import streamlit as st
 
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover
+    Image = None
+
+try:
+    import pytesseract
+except ImportError:  # pragma: no cover
+    pytesseract = None
+
 from src.agents.red_team_agent import analyze_buffers
-from src.red_team.advisor import answer_review, build_tactical_plan, discrepancies
-from src.red_team.reporting import render_bundle, topic
+from src.red_team.advisor import ask_red_team_copilot
+from src.red_team.reporting import render_bundle
 from src.red_team.scope import ScopePolicy
 from src.red_team.tools import FORMATS
+from src.runtime.llm_client import LLMClient
+from src.runtime.profile_manager import load_environment, load_profile
 from src.ui.design import page_intro, panel_title
+
+_CONTEXT_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "nmap", "xml", "json", "txt", "log", "md", "csv"]
+
+
+def _configure_tesseract() -> str | None:
+    """Ubica el binario de Tesseract en Windows o PATH y configura pytesseract."""
+    if pytesseract is None:
+        return None
+
+    candidates: list[Path] = []
+    env_cmd = os.environ.get("TESSERACT_CMD", "").strip()
+    if env_cmd:
+        candidates.append(Path(env_cmd))
+
+    which_cmd = shutil.which("tesseract")
+    if which_cmd:
+        candidates.append(Path(which_cmd))
+
+    candidates.extend(
+        [
+            Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
+            Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
+        ]
+    )
+
+    for candidate in candidates:
+        if candidate.is_file():
+            pytesseract.pytesseract.tesseract_cmd = str(candidate)
+            return str(candidate)
+    return None
+
+
+def _extract_image_ocr(raw_bytes: bytes) -> str:
+    """Extrae texto de una imagen usando Tesseract si está disponible."""
+    if Image is None or pytesseract is None:
+        return ""
+    if not _configure_tesseract():
+        return ""
+
+    try:
+        img = Image.open(io.BytesIO(raw_bytes))
+    except Exception:
+        return ""
+
+    for lang in ("spa+eng", "eng", None):
+        try:
+            text = (
+                pytesseract.image_to_string(img, lang=lang).strip()
+                if lang
+                else pytesseract.image_to_string(img).strip()
+            )
+            if text:
+                return text
+        except Exception:
+            continue
+    return ""
 
 
 def _clear_red_team() -> None:
     st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
-    for key in ("red_scope", "red_target", "red_notes", "red_paste", "red_question", "red_signature", "red_review"):
+    for key in (
+        "red_scope",
+        "red_target",
+        "red_report_notes",
+        "red_report_paste",
+        "red_report_bundle",
+        "red_chat_history",
+        "red_scroll_to_bottom",
+    ):
         st.session_state.pop(key, None)
 
 
-def show_red_team() -> None:
-    page_intro("Revisión de hallazgos", "Contrasta las evidencias del activo y revisa las prioridades de la auditoría.")
-    with st.container(key="red_panel", border=True):
-        panel_title("radar", "Alcance y evidencias")
-        left, right = st.columns(2)
-        scope = left.text_input("Alcance autorizado", placeholder="192.0.2.0/24, app.example.test", key="red_scope")
-        target = right.text_input("Activo del informe", placeholder="192.0.2.10", key="red_target")
-        notes = st.text_area(
-            "Hallazgos del activo · uno por línea", key="red_notes", max_chars=32000, height=130,
-            placeholder="La cuenta administrativa carece de MFA.\nEl certificado TLS está próximo a vencer.",
-            help="Hasta 500 caracteres por línea. Omite credenciales y datos personales.",
+def _summarize_nmap_text(raw_text: str, max_chars: int = 7500) -> str:
+    """Condensa salidas largas de Nmap preservando host, puertos abiertos, versiones y scripts."""
+    lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+    open_ports = [ln for ln in lines if re.match(r"^\d+/(tcp|udp|sctp)\s+open\b", ln, re.I)]
+    script_lines = [ln for ln in lines if ln.startswith(("|", "|_"))]
+    header_lines = [
+        ln for ln in lines[:12]
+        if ln.startswith(("Starting Nmap", "Nmap scan report", "Host is up", "Not shown:"))
+    ]
+    compact = "\n".join(
+        [
+            "=== RESUMEN DE ESCANEO NMAP ===",
+            *header_lines,
+            *open_ports[:65],
+            "--- Scripts / Banners relevantes ---",
+            *script_lines[:85],
+        ]
+    )
+    if len(compact) <= max_chars:
+        return compact
+    return compact[:max_chars] + "\n...[salida condensada para evitar saturar el contexto]..."
+
+
+def _condense_chat_prompt(prompt: str) -> str:
+    """Si el mensaje incluye una salida extensa de Nmap o nxc, la resume antes de enviarla al LLM."""
+    open_matches = len(re.findall(r"^\d+/(?:tcp|udp|sctp)\s+open\b", prompt, re.M | re.I))
+    if len(prompt) > 4500 or ("Nmap scan report for " in prompt and open_matches >= 3):
+        return _summarize_nmap_text(prompt)
+    return prompt
+
+
+def _summarize_context_file(uploaded_file) -> str:
+    raw = uploaded_file.getvalue()
+    name = uploaded_file.name
+    lower = name.lower()
+    digest_short = sha256(raw).hexdigest()[:16]
+
+    if (uploaded_file.type and uploaded_file.type.startswith("image/")) or lower.endswith(
+        (".png", ".jpg", ".jpeg", ".webp")
+    ):
+        ocr_text = _extract_image_ocr(raw)
+        if ocr_text:
+            clean_ocr = re.sub(r"\n{3,}", "\n\n", ocr_text)[:5000]
+            if "Nmap scan report for " in clean_ocr or re.search(r"^\d+/(?:tcp|udp)\s+open\b", clean_ocr, re.M):
+                clean_ocr = _summarize_nmap_text(clean_ocr, max_chars=5000)
+            return f"[Captura {name} · sha256:{digest_short} · OCR]:\n{clean_ocr}"
+        return (
+            f"[Captura {name} · {len(raw)} bytes · sha256:{digest_short}]: "
+            "Captura adjunta sin texto OCR detectado; revisa la ruta de Tesseract o pega/adjunta el texto/JSON."
         )
-        with st.expander("Pegar una salida o incorporar exportaciones", icon=":material/attach_file:"):
-            fmt = st.selectbox("Formato de los archivos", FORMATS, key="red_format")
-            pasted = st.text_area(
-                "Salida del formato seleccionado", key="red_paste", max_chars=250000,
-                help="Incluye la cabecera del activo en Nmap. Retira secretos antes de pegar.",
-            )
-            uploads = st.file_uploader(
-                "Archivos del mismo formato · hasta 4 MiB cada uno", accept_multiple_files=True,
-                key=f"red_files_{st.session_state.get('red_generation', 0)}",
-            )
-        with st.container(horizontal=True):
-            submitted = st.button("Analizar hallazgos", type="primary", key="red_analyze", icon=":material/analytics:")
-            st.button("Limpiar", on_click=_clear_red_team, key="red_clear", icon=":material/restart_alt:")
 
-    # Vincular el resultado a sus entradas para no atribuir informes anteriores a otro activo.
-    signature = (
-        scope,
-        target,
-        sha256(notes.encode()).digest(),
-        fmt,
-        sha256(pasted.encode()).digest(),
-        tuple(file.file_id for file in uploads),
+    text = raw.decode("utf-8", errors="replace")
+    if lower.endswith(".nmap") or lower.endswith(".xml") or "Nmap scan report for " in text or "<nmaprun" in text:
+        return f"[Archivo Nmap {name} · sha256:{digest_short}]:\n{_summarize_nmap_text(text)}"
+
+    if lower.endswith(".json"):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                keys = list(parsed.keys())[:15]
+                counts = {
+                    k: len(v)
+                    for k, v in parsed.items()
+                    if isinstance(v, (list, dict))
+                }
+                preview = json.dumps(parsed, ensure_ascii=False)[:3500]
+                return (
+                    f"[Archivo JSON {name} · sha256:{digest_short}]: claves={keys}, tamaños={counts}\n"
+                    f"Extracto:\n{preview}"
+                )
+        except json.JSONDecodeError:
+            pass
+
+    return f"[Archivo {name} · sha256:{digest_short}]:\n{text[:6000]}"
+
+
+
+_NOISE_LINE_RE = re.compile(
+    r"^(?:"
+    r"[-=*_~`#|>+]{1,12}$"
+    r"|```.*$"
+    r"|(?:whoami|pwd|id|ls|uname(?:\s+-a)?|cat\s+/etc/os-release|ps\s+aux|ss\s+-tulnp|netstat\s+-tulnp)$"
+    r"|(?:\*Adjuntos analizados:\*|Hallazgo/consulta:|->\s*Análisis:)"
+    r")",
+    re.I,
+)
+
+
+def _extract_clean_findings_from_history(history: list[tuple[str, str]], max_items: int = 24) -> str:
+    """Extrae líneas técnicas sustantivas del historial del chat evitando ruido Markdown o comandos sueltos."""
+    cleaned_items: list[str] = []
+    seen: set[str] = set()
+
+    for user_msg, bot_msg in history[-8:]:
+        if bot_msg.startswith("No se pudo consultar el modelo local"):
+            continue
+
+        user_first = user_msg.splitlines()[0].strip() if user_msg.strip() else ""
+        if user_first and len(user_first) > 8 and not _NOISE_LINE_RE.match(user_first):
+            norm_u = re.sub(r"\s+", " ", user_first).strip()
+            if norm_u.casefold() not in seen:
+                seen.add(norm_u.casefold())
+                cleaned_items.append(f"Contexto de sesión: {norm_u[:240]}")
+
+        for raw_line in bot_msg.splitlines():
+            line = raw_line.strip()
+            line = line.replace("&gt;", ">").replace("&lt;", "<").replace("&quot;", '"')
+            line = re.sub(r"^#{1,6}\s*", "", line)
+            line = re.sub(r"^[•*-]\s+", "", line)
+            line = line.replace("**", "").replace("`", "").strip()
+
+            if not line or len(line) < 12 or len(line) > 320:
+                continue
+            if _NOISE_LINE_RE.match(line):
+                continue
+            if line.startswith(("¿Deseas que", "¿Quieres que", "Nota:", "Ejemplo:")):
+                continue
+
+            norm_key = re.sub(r"\W+", "", line.casefold())[:90]
+            if not norm_key or norm_key in seen:
+                continue
+            seen.add(norm_key)
+            cleaned_items.append(line)
+
+            if len(cleaned_items) >= max_items:
+                break
+        if len(cleaned_items) >= max_items:
+            break
+
+    return "\n".join(cleaned_items)
+
+
+def _build_report_bundle(scope_raw: str, target_raw: str, notes: str, pasted: str, fmt: str):
+    """Genera el paquete de reporte de hallazgos de forma similar al flujo defensivo."""
+    clean_scope = scope_raw.strip() or target_raw.strip() or "192.0.2.0/24"
+    assets = tuple(a.strip() for a in clean_scope.split(",") if a.strip()) or ("192.0.2.0/24",)
+    policy = ScopePolicy(profile="audit", assets=assets)
+    candidate_target = target_raw.strip() or assets[0]
+    asset = policy.require(candidate_target)
+
+    history: list[tuple[str, str]] = st.session_state.get("red_chat_history", [])
+    compiled_notes = notes.strip() or _extract_clean_findings_from_history(history)
+
+    inputs = [("findings", asset, compiled_notes.encode())] if compiled_notes else []
+    if pasted.strip():
+        inputs.append((fmt, asset, pasted.encode()))
+    if not inputs:
+        raise ValueError("Añade notas de hallazgos, una salida o conversa primero en el chat.")
+
+    sources, facts = analyze_buffers(policy, inputs)
+    return asset, facts, render_bundle(policy, sources, facts)
+
+
+def _render_scroll_to_bottom() -> None:
+    st.markdown('<div id="red-chat-bottom"></div>', unsafe_allow_html=True)
+    st.components.v1.html(
+        """
+        <script>
+        setTimeout(() => {
+            const doc = window.parent.document;
+            const target = doc.getElementById("red-chat-bottom");
+            if (target) {
+                target.scrollIntoView({ behavior: "smooth", block: "end" });
+            }
+        }, 120);
+        </script>
+        """,
+        height=0,
     )
-    if st.session_state.get("red_signature") != signature:
-        st.session_state.pop("red_review", None)
 
-    if submitted:
-        st.session_state.pop("red_review", None)
-        try:
-            policy = ScopePolicy(profile="audit", assets=tuple(a.strip() for a in scope.split(",")))
-            asset = policy.require(target.strip())
-        except ValueError:
-            st.error("Revisa el alcance y el activo. Usa IP, CIDR, host o URL autorizados, separados por comas.")
-            return
-        if not notes.strip() and not uploads and not pasted.strip():
-            st.error("Añade hallazgos o una exportación para este activo.")
-            return
-        if len(uploads) + bool(notes.strip()) + bool(pasted.strip()) > 12 or any(file.size > 4 * 1024**2 for file in uploads):
-            st.error("Se admiten hasta 12 entradas de 4 MiB cada una. El texto cuenta como una entrada.")
-            return
-        inputs = [("findings", asset, notes.encode())] if notes.strip() else []
-        if pasted.strip():
-            inputs.append((fmt, asset, pasted.encode()))
-        inputs.extend((fmt, asset, file.getvalue()) for file in uploads)
-        try:
-            sources, facts = analyze_buffers(policy, inputs)
-            files = render_bundle(policy, sources, facts)
-        except (OSError, ValueError, RuntimeError):
-            st.error("No se pudo validar el lote. Revisa formato, alcance, longitud de las líneas y datos sensibles.")
-            return
-        st.session_state["red_signature"] = signature
-        st.session_state["red_review"] = (asset, facts, files)
 
-    if "red_review" not in st.session_state:
-        return
+def show_red_team() -> None:
+    page_intro(
+        "Copiloto Red Team (`pentest-coder`)",
+        "Indica el alcance, adjunta salidas o capturas en el chat y genera tu reporte de hallazgos cuando lo necesites.",
+    )
 
-    asset, facts, files = st.session_state["red_review"]
+    with st.container(key="red_context_bar", border=True):
+        panel_title("radar", "Alcance y reporte de hallazgos")
+        c1, c2, c3 = st.columns([2, 2, 1])
+        scope = c1.text_input(
+            "Alcance autorizado",
+            placeholder="192.168.1.0/24, 192.168.1.38",
+            key="red_scope",
+        )
+        target = c2.text_input(
+            "Activo objetivo",
+            placeholder="192.168.1.38",
+            key="red_target",
+        )
+        with c3:
+            st.write("")
+            st.button("Limpiar todo", on_click=_clear_red_team, key="red_clear", icon=":material/restart_alt:")
+
+        with st.expander("Generar reporte de hallazgos (Markdown / JSON)", expanded=False, icon=":material/description:"):
+            r_notes = st.text_area(
+                "Hallazgos o notas para el reporte (si lo dejas vacío, toma un resumen del chat)",
+                key="red_report_notes",
+                height=95,
+                placeholder="vsftpd 2.3.4 detectado en 21/tcp; revisar configuración, servicios expuestos y mitigaciones.",
+            )
+            r_cols = st.columns([1, 2])
+            r_fmt = r_cols[0].selectbox("Formato de salida pegada", FORMATS, key="red_report_fmt")
+            r_paste = r_cols[1].text_area(
+                "Salida adicional opcional (Nmap, nxc, logs)",
+                key="red_report_paste",
+                height=75,
+            )
+            if st.button("Generar reporte", type="primary", key="red_build_report", icon=":material/summarize:"):
+                try:
+                    with st.spinner("Consolidando hallazgos y generando reporte..."):
+                        r_asset, r_facts, r_files = _build_report_bundle(scope, target, r_notes, r_paste, r_fmt)
+                    st.session_state["red_report_bundle"] = (r_asset, r_facts, r_files)
+                except Exception as exc:
+                    st.error(f"No se pudo generar el reporte: {exc}")
+
+            report_data = st.session_state.get("red_report_bundle")
+            if report_data:
+                r_asset, r_facts, r_files = report_data
+                st.success(f"Reporte listo para `{r_asset}` ({len(r_facts)} registros consolidados).")
+                with st.container(horizontal=True):
+                    for fname, fdata in r_files.items():
+                        mime = "text/markdown" if fname.endswith(".md") else "application/json"
+                        st.download_button(fname, fdata, file_name=fname, mime=mime, key=f"red_dl_{fname}")
+
     st.divider()
-    st.subheader("Plan de revisión")
-    metrics = st.columns(3)
-    metrics[0].metric("Activo", asset)
-    metrics[1].metric("Registros consolidados", len(facts))
-    metrics[2].metric("Prioridad máxima", f"{max((f.score for f in facts), default=0)}/100")
 
-    if discrepancies(facts):
-        st.warning(answer_review(facts, "discrepancias"))
+    # 1. Contenedor de mensajes: siempre queda ENCIMA de los adjuntos y del input
+    chat_box = st.container()
+    history: list[tuple[str, str]] = st.session_state.get("red_chat_history", [])
+    with chat_box:
+        for user_msg, bot_msg in history:
+            with st.chat_message("user"):
+                st.markdown(user_msg)
+            with st.chat_message("assistant"):
+                st.markdown(bot_msg)
 
-    tactical_items = build_tactical_plan(facts)
-    if tactical_items:
-        with st.expander("Plan táctico · Comandos sugeridos, hipótesis y marcos", expanded=True):
-            for item in tactical_items[:8]:
-                st.markdown(f"**{item.service_summary}** (`{item.fact_id}`)")
-                for hyp in item.hypotheses:
-                    st.write(f"• *Hipótesis:* {hyp}")
-                for cmd in item.suggested_commands:
-                    st.code(cmd, language="bash")
-                if item.kill_chain_phases or item.mitre_techniques:
-                    st.caption(
-                        f"Kill Chain: {', '.join(item.kill_chain_phases)} · "
-                        f"MITRE ATT&CK: {' · '.join(item.mitre_techniques)}"
-                    )
-                st.caption(item.verification_note)
+    # 2. Zona de adjuntos y entrada siempre AL FINAL del hilo
+    with st.container(key="red_composer_footer", border=True):
+        uploader_key = f"red_context_files_{st.session_state.get('red_generation', 0)}"
+        context_files = st.file_uploader(
+            "Adjuntar captura / archivo para el próximo mensaje (.png, .jpg, .nmap, .xml, BloodHound .json, .txt, .log, .md, .csv)",
+            type=_CONTEXT_EXTENSIONS,
+            accept_multiple_files=True,
+            key=uploader_key,
+        )
 
-    question = st.text_input(
-        "Consultar la evidencia o pedir sugerencias",
-        key="red_question",
-        max_chars=512,
-        placeholder="¿Qué comandos o sugerencias recomiendas? ¿Qué queda pendiente? ¿Qué CVE se mencionan?",
+    prompt = st.chat_input(
+        "Indica alcance, pega salida de nmap/nxc o pregunta por rutas de ataque, shells y mitigación..."
     )
-    if question.strip():
-        with st.container(border=True):
-            st.text(answer_review(facts, question))
 
-    with st.container(horizontal=True):
-        for name, data in files.items():
-            mime = "text/markdown" if name.endswith(".md") else "application/json"
-            st.download_button(name, data, file_name=name, mime=mime, key="red_" + name, on_click="ignore")
+    if prompt:
+        effective_scope = scope.strip()
+        effective_target = target.strip()
+        scope_prefix = ""
+        if effective_scope or effective_target:
+            scope_prefix = (
+                f"[Contexto definido — Alcance: {effective_scope or 'no indicado'} | "
+                f"Activo: {effective_target or 'no indicado'}]\n"
+            )
 
-    for i, fact in enumerate(facts[:30]):
-        with st.expander(f"{fact.score}/100 · {topic(fact)} · {fact.status}", expanded=i == 0 and not tactical_items):
-            st.text(f"{fact.asset} · {fact.excerpt}")
-            st.write(fact.remediation)
-            for mapping in fact.frameworks:
-                st.caption("Contexto de detección · " + mapping)
-            if fact.closure:
-                st.caption("Evidencia para el cierre")
-                st.write(fact.closure)
-            st.text("\n".join(fact.references[:5]))
-    if len(facts) > 30:
-        st.caption("Se muestran los primeros 30 registros. El informe incluye todos los registros y referencias.")
+        attached_names = [f.name for f in context_files] if context_files else []
+        display_prompt = (
+            prompt if len(prompt) <= 4000
+            else f"{prompt[:1500]}\n\n...[salida extensa condensada para el análisis]..."
+        )
+        if attached_names:
+            display_prompt += f"\n\n*Adjuntos analizados:* `{', '.join(attached_names)}`"
+
+        # Pintamos dentro de chat_box (encima del uploader y chat_input)
+        with chat_box:
+            with st.chat_message("user"):
+                st.markdown(display_prompt)
+
+            with st.chat_message("assistant"):
+                with st.status("Copiloto Red Team (`pentest-coder`) trabajando...", expanded=True) as status:
+                    st.write("Extrayendo contexto de archivos/capturas y preparando el prompt...")
+                    attachment_summary = (
+                        "\n\n".join(_summarize_context_file(f) for f in context_files)
+                        if context_files else ""
+                    )
+                    current_asset = effective_target or effective_scope
+                    settings = load_environment()
+                    st.write("Consultando modelo local en Ollama...")
+                    try:
+                        llm = LLMClient(load_profile("full", environ=settings), environ=settings, timeout=180.0)
+                        reply = ask_red_team_copilot(
+                            llm,
+                            scope_prefix + _condense_chat_prompt(prompt),
+                            asset=current_asset,
+                            facts=[],
+                            attachment_summary=attachment_summary,
+                            history=history,
+                        )
+                        status.update(label="Análisis completado", state="complete", expanded=False)
+                    except Exception as exc:
+                        reply = f"No se pudo consultar el modelo local (`pentest-coder`): {exc}"
+                        status.update(label="Error durante el procesamiento", state="error", expanded=False)
+                st.markdown(reply)
+
+        st.session_state["red_chat_history"] = [*history, (display_prompt, reply)][-16:]
+        if context_files:
+            st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
+        st.session_state["red_scroll_to_bottom"] = True
+        st.rerun()
+
+    if st.session_state.pop("red_scroll_to_bottom", False):
+        _render_scroll_to_bottom()

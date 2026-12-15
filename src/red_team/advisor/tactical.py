@@ -20,10 +20,10 @@ class TacticalSuggestion:
 
 _RULES: tuple[tuple[re.Pattern[str], dict[str, tuple[str, ...]]], ...] = (
     (
-        re.compile(r"\b(?:vsftpd\s*2\.3\.4|proftpd|ftp)\b", re.I),
+        re.compile(r"\b(?:vsftpd\s*2\.3\.4|ftp)\b", re.I),
         {
             "hypotheses": (
-                "Hipótesis a verificar: acceso anónimo, credenciales débiles o versiones de FTP con vulnerabilidades conocidas (p. ej. revisar banner y versión exacta).",
+                "Hipótesis a verificar: acceso anónimo FTP, credenciales débiles o versiones de FTP con vulnerabilidades conocidas (p. ej. revisar versión exacta y avisos/CVEs correspondientes en el laboratorio).",
             ),
             "commands": (
                 "nmap -sV --script=ftp-anon,ftp-syst,ftp-vuln-* -p <PUERTO> <HOST>",
@@ -34,10 +34,23 @@ _RULES: tuple[tuple[re.Pattern[str], dict[str, tuple[str, ...]]], ...] = (
         },
     ),
     (
+        re.compile(r"\b(?:proftpd)\b", re.I),
+        {
+            "hypotheses": (
+                "Hipótesis a verificar: versión específica de ProFTPD con módulos o vulnerabilidades conocidas (p. ej. revisar versión y CVEs aplicables al build), además de login anónimo o credenciales débiles.",
+            ),
+            "commands": (
+                "nmap -sV --script=ftp-anon,ftp-syst,ftp-vuln-* -p <PUERTO> <HOST>",
+            ),
+            "kill_chain": ("Reconnaissance", "Exploitation (por validar)"),
+            "mitre": ("T1046 · Network Service Discovery", "T1190 · Exploit Public-Facing Application"),
+        },
+    ),
+    (
         re.compile(r"\b(?:openssh|ssh)\b", re.I),
         {
             "hypotheses": (
-                "Hipótesis a verificar: exposición de servicio SSH, versiones antiguas, algoritmos débiles o autenticación por contraseña habilitada.",
+                "Hipótesis a verificar: exposición de servicio SSH, versiones antiguas, algoritmos/cifrados débiles o autenticación por contraseña habilitada.",
             ),
             "commands": (
                 "nmap -sV --script=ssh2-enum-algos,ssh-auth-methods -p <PUERTO> <HOST>",
@@ -51,7 +64,7 @@ _RULES: tuple[tuple[re.Pattern[str], dict[str, tuple[str, ...]]], ...] = (
         re.compile(r"\b(?:samba|smbd|netbios|microsoft-ds|smb)\b", re.I),
         {
             "hypotheses": (
-                "Hipótesis a verificar: recursos compartidos SMB legibles/escribibles, sesiones nulas, firma SMB deshabilitada o servicios vulnerables en versiones heredadas.",
+                "Hipótesis a verificar: recursos compartidos SMB legibles/escribibles, sesiones nulas, firma SMB deshabilitada o vulnerabilidades conocidas en ramas heredadas de Samba/SMB.",
             ),
             "commands": (
                 "nmap -sV --script=smb-enum-shares,smb-enum-users,smb-security-mode,smb-vuln-* -p 139,445 <HOST>",
@@ -66,7 +79,7 @@ _RULES: tuple[tuple[re.Pattern[str], dict[str, tuple[str, ...]]], ...] = (
         re.compile(r"\b(?:apache|httpd|nginx|php|tomcat|http)\b", re.I),
         {
             "hypotheses": (
-                "Hipótesis a verificar: aplicaciones web, directorios/rutas expuestas, parámetros vulnerables (inyección, LFI/RFI, deserialización) o versiones de servidor/framework con CVEs.",
+                "Hipótesis a verificar: aplicaciones web, rutas/directorios expuestos, parámetros susceptibles a inyección/LFI/RFI/deserialización o versiones del servidor/framework con CVEs aplicables.",
             ),
             "commands": (
                 "nmap -sV --script=http-title,http-methods,http-robots.txt,http-enum -p <PUERTO> <HOST>",
@@ -81,7 +94,7 @@ _RULES: tuple[tuple[re.Pattern[str], dict[str, tuple[str, ...]]], ...] = (
         re.compile(r"\b(?:mysql|mariadb|postgresql|postgres|mssql)\b", re.I),
         {
             "hypotheses": (
-                "Hipótesis a verificar: base de datos expuesta en red, autenticación débil/por defecto o configuraciones inseguras de acceso remoto.",
+                "Hipótesis a verificar: motor de base de datos expuesto en red, credenciales débiles/por defecto, configuración de red permisiva o CVEs asociados a la versión detectada.",
             ),
             "commands": (
                 "nmap -sV --script=mysql-info,mysql-empty-password,ms-sql-info,pgsql-info -p <PUERTO> <HOST>",
@@ -91,10 +104,76 @@ _RULES: tuple[tuple[re.Pattern[str], dict[str, tuple[str, ...]]], ...] = (
         },
     ),
     (
-        re.compile(r"\b(?:irc|unrealircd|distcc|vnc|rdp|telnet|rpcbind|nfs)\b", re.I),
+        re.compile(r"\b(?:distcc|distccd)\b", re.I),
         {
             "hypotheses": (
-                "Hipótesis a verificar: servicio de red o administración remota expuesto (NFS exportado, RPC, VNC/Telnet/IRC) con controles débiles o versiones vulnerables.",
+                "Hipótesis a verificar: demonio distcc expuesto sin autenticación; en versiones heredadas (p. ej. GNU distcc 3.x / Ubuntu 4.2.4 en labs) revisar CVE-2004-2687 y ejecución remota de comandos.",
+            ),
+            "commands": (
+                "nmap -sV --script=distcc-cve2004-2687 -p <PUERTO> <HOST>",
+            ),
+            "kill_chain": ("Reconnaissance", "Exploitation (por validar)"),
+            "mitre": ("T1046 · Network Service Discovery", "T1190 · Exploit Public-Facing Application"),
+        },
+    ),
+    (
+        re.compile(r"\b(?:unrealircd)\b", re.I),
+        {
+            "hypotheses": (
+                "Hipótesis a verificar: servicio UnrealIRCd expuesto (p. ej. versiones antiguas como 3.2.8.1 en entornos de laboratorio, históricamente vinculadas a CVE-2010-2075) o configuración insegura.",
+            ),
+            "commands": (
+                "nmap -sV --script=irc-info,irc-unrealircd-backdoor -p <PUERTO> <HOST>",
+            ),
+            "kill_chain": ("Reconnaissance", "Exploitation (por validar)"),
+            "mitre": ("T1046 · Network Service Discovery", "T1190 · Exploit Public-Facing Application"),
+        },
+    ),
+    (
+        re.compile(r"\b(?:x11|6000)\b", re.I),
+        {
+            "hypotheses": (
+                "Hipótesis a verificar: servidor X11 accesible desde la red sin autenticación estricta (p. ej. permisos abiertos de acceso), lo que permitiría captura de pantalla o interacción si no está restringido.",
+            ),
+            "commands": (
+                "nmap -sV --script=x11-access -p <PUERTO> <HOST>",
+            ),
+            "kill_chain": ("Reconnaissance", "Collection / Lateral Movement (por validar)"),
+            "mitre": ("T1046 · Network Service Discovery", "T1113 · Screen Capture (por validar)"),
+        },
+    ),
+    (
+        re.compile(r"\b(?:bindshello|root shell|ingres|shell|rlogin|rexec)\b", re.I),
+        {
+            "hypotheses": (
+                "Hipótesis a verificar: listener de shell o servicio remoto sin autenticación o con autenticación débil/por defecto expuesto directamente en el puerto.",
+            ),
+            "commands": (
+                "nmap -sV -sC -p <PUERTO> <HOST>",
+                "nc -nv <HOST> <PUERTO>",
+            ),
+            "kill_chain": ("Reconnaissance", "Initial Access / Exploitation (por validar)"),
+            "mitre": ("T1046 · Network Service Discovery", "T1021 · Remote Services"),
+        },
+    ),
+    (
+        re.compile(r"\b(?:java-rmi|rmiregistry|ajp13|tomcat)\b", re.I),
+        {
+            "hypotheses": (
+                "Hipótesis a verificar: exposición de Java RMI / JMX o conector AJP (p. ej. revisar si aplica CVE-2020-1938 según versión/configuración) o interfaces administrativas con credenciales débiles.",
+            ),
+            "commands": (
+                "nmap -sV --script=rmi-dumpregistry,ajp-auth,ajp-headers,http-enum -p <PUERTO> <HOST>",
+            ),
+            "kill_chain": ("Reconnaissance", "Exploitation (por validar)"),
+            "mitre": ("T1046 · Network Service Discovery", "T1190 · Exploit Public-Facing Application"),
+        },
+    ),
+    (
+        re.compile(r"\b(?:irc|vnc|rdp|telnet|rpcbind|nfs|status|nlockmgr)\b", re.I),
+        {
+            "hypotheses": (
+                "Hipótesis a verificar: servicio de red, RPC/NFS o administración remota expuesto con controles débiles, recursos compartidos/exportaciones permisivos o CVEs asociados a la versión.",
             ),
             "commands": (
                 "nmap -sV --script=nfs-showmount,rpcinfo,vnc-info -p <PUERTO> <HOST>",
@@ -135,7 +214,7 @@ def suggest_for_fact(fact: Fact) -> TacticalSuggestion | None:
 
     if not hypotheses:
         hypotheses.append(
-            "Hipótesis a verificar: inspeccionar banner, protocolo y posibles CVEs asociados a la versión detectada."
+            f"Hipótesis a verificar para {service_summary}: revisar banner, protocolo y posibles CVEs o configuraciones débiles asociadas a la versión detectada."
         )
         commands.append(f"nmap -sV -sC -p {svc.port} {fact.host}")
         kill_chain.append("Reconnaissance")

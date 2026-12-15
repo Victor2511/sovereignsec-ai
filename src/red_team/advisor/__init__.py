@@ -1,4 +1,4 @@
-"""Consultas locales y comprobaciones de coherencia del expediente."""
+"""Consultas locales, comprobaciones de coherencia y copiloto LLM del expediente."""
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 import ipaddress
@@ -8,8 +8,16 @@ import unicodedata
 from src.red_team.advisor.tactical import TacticalSuggestion, build_tactical_plan
 from src.red_team.correlation import Fact
 from src.red_team.tools.inventory import declared_cves
+from src.runtime.llm_client import LLMClient
 
-__all__ = ["Discrepancy", "TacticalSuggestion", "answer_review", "build_tactical_plan", "discrepancies"]
+__all__ = [
+    "Discrepancy",
+    "TacticalSuggestion",
+    "answer_review",
+    "ask_red_team_copilot",
+    "build_tactical_plan",
+    "discrepancies",
+]
 
 
 @dataclass(frozen=True)
@@ -25,8 +33,11 @@ def discrepancies(facts: list[Fact]) -> list[Discrepancy]:
         if svc := f.service:
             subject = f"{f.asset} · {svc.transport}/{svc.port}"
             groups[subject][svc.state].add(f.id)
-    return [Discrepancy(subject, tuple(sorted(states)), tuple(sorted(set.union(*states.values()))))
-            for subject, states in sorted(groups.items()) if len(states) > 1]
+    return [
+        Discrepancy(subject, tuple(sorted(states)), tuple(sorted(set.union(*states.values()))))
+        for subject, states in sorted(groups.items())
+        if len(states) > 1
+    ]
 
 
 def _format_tactical(suggestions: list[TacticalSuggestion]) -> str:
@@ -55,8 +66,10 @@ def answer_review(facts: list[Fact], question: str) -> str:
     if not q.strip() or len(question) > 512:
         return "Escribe una consulta de hasta 512 caracteres."
     totals = Counter(f.confidence for f in facts)
-    overview = (f"{len(facts)} registros · {totals['observed']} observados · {totals['reported']} declarados · "
-                f"{totals['inferred']} inferidos · {totals['validated']} validados en captura.")
+    overview = (
+        f"{len(facts)} registros · {totals['observed']} observados · {totals['reported']} declarados · "
+        f"{totals['inferred']} inferidos · {totals['validated']} validados en captura."
+    )
     codes = set(declared_cves(question))
     port = re.search(r"\b(puerto|port|tcp|udp|sctp)[ /:]+(\d{1,5})\b", q)
     selected = facts
@@ -71,8 +84,13 @@ def answer_review(facts: list[Fact], question: str) -> str:
         if not selected:
             return "Sin registros para esa dirección en el lote autorizado."
     if port:
-        selected = [f for f in selected if f.service and f.service.port == int(port[2])
-                    and (port[1] in {"puerto", "port"} or f.service.transport == port[1])]
+        selected = [
+            f
+            for f in selected
+            if f.service
+            and f.service.port == int(port[2])
+            and (port[1] in {"puerto", "port"} or f.service.transport == port[1])
+        ]
     if re.search(r"discrep|contradic|conflict", q):
         differences = discrepancies(selected)
         if not differences:
@@ -113,3 +131,46 @@ def answer_review(facts: list[Fact], question: str) -> str:
     if len(selected) > 8:
         lines.append(f"{len(selected) - 8} registros adicionales en el informe.")
     return "\n".join(lines)
+
+
+def ask_red_team_copilot(
+    llm: LLMClient,
+    question: str,
+    *,
+    asset: str = "",
+    facts: list[Fact] | None = None,
+    attachment_summary: str = "",
+    history: list[tuple[str, str]] | None = None,
+) -> str:
+    """Consulta a pentest-coder (u otro LLM configurado) usando LLMClient.generate."""
+    fact_list = facts or []
+    plan = build_tactical_plan(fact_list)[:4]
+    context_lines = [f"Activo objetivo: {asset or 'no especificado'}"]
+    if fact_list:
+        context_lines.append("Hallazgos principales:")
+        for f in fact_list[:8]:
+            context_lines.append(f"- [{f.confidence}] {f.asset} · {f.excerpt} (score={f.score})")
+    if plan:
+        context_lines.append("Hipótesis tácticas base:")
+        for item in plan:
+            context_lines.append(f"- {item.service_summary}: {', '.join(item.hypotheses)}")
+    if attachment_summary.strip():
+        context_lines.append("Evidencia adjunta:\n" + attachment_summary.strip()[:4500])
+    if history:
+        valid_turns = [
+            (u, a) for u, a in history[-3:]
+            if not a.startswith("No se pudo consultar el modelo local")
+        ]
+        if valid_turns:
+            context_lines.append(
+                "Turnos recientes:\n"
+                + "\n".join(f"Usuario: {u[:300]}\nAsistente: {a[:350]}" for u, a in valid_turns)
+            )
+
+    prompt = (
+        "Copiloto técnico de Red Team para pentesting autorizado y laboratorio.\n"
+        "Separa OBSERVADO vs HIPÓTESIS a verificar, da comandos exactos y mapea Kill Chain y MITRE ATT&CK.\n\n"
+        + "\n".join(context_lines)
+        + f"\n\nConsulta:\n{question.strip()}"
+    )
+    return llm.generate(prompt, sensitivity="internal")

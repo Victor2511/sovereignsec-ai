@@ -51,7 +51,7 @@ class LLMClient:
         environ: Mapping[str, str] | None = None,
         aegisdoc: AegisDoc | None = None,
         transport: httpx.BaseTransport | None = None,
-        timeout: float = 120.0,
+        timeout: float = 180.0,
     ) -> None:
         self._settings = load_environment() if environ is None else dict(environ)
         self._profile = profile if profile is not None else load_profile(environ=self._settings)
@@ -75,11 +75,12 @@ class LLMClient:
             url = _endpoint(
                 settings.get("OLLAMA_BASE_URL", "http://localhost:11434"), "api/generate", local=True
             )
+            ctx_tokens = min(self._profile.max_context_tokens, 8192)
             payload = {
                 "model": self._profile.default_ollama_model,
                 "prompt": context.sanitized_context,
                 "stream": False,
-                "options": {"num_ctx": self._profile.max_context_tokens},
+                "options": {"num_ctx": ctx_tokens},
             }
             if self._profile.name == "lite":
                 payload["keep_alive"] = 0
@@ -115,16 +116,17 @@ class LLMClient:
                 response.raise_for_status()
                 body = response.json()
             answer = body["response"] if local else body["choices"][0]["message"]["content"]
-            if not isinstance(answer, str):
-                raise TypeError("El proveedor no devolvió texto.")
+            if not isinstance(answer, str) or not answer.strip():
+                raise TypeError("El proveedor devolvió una respuesta vacía o no textual.")
         except httpx.HTTPStatusError as error:
             if not local:
                 _AUDIT_LOG.warning("La inferencia externa devolvió un error HTTP.")
             raise InferenceError(f"El proveedor devolvió HTTP {error.response.status_code}.") from None
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
             if not local:
                 _AUDIT_LOG.warning("La inferencia externa falló.")
-            raise InferenceError("No se pudo obtener una respuesta válida del proveedor.") from None
+            detail = f" ({type(exc).__name__}: {exc})" if str(exc) else f" ({type(exc).__name__})"
+            raise InferenceError(f"No se pudo obtener una respuesta válida del proveedor{detail}.") from None
 
         if not local:
             _AUDIT_LOG.info("Inferencia externa completada.")
