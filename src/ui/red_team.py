@@ -1,4 +1,5 @@
-"""Asistente Red Team unificado: alcance/contexto ligero, chat con pentest-coder y generación de reporte."""
+"""Asistente Red Team unificado: historial persistente, alcance, chat con pentest-coder y reporte."""
+from datetime import datetime, timezone
 from hashlib import sha256
 import io
 import json
@@ -6,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from uuid import uuid4
 
 import streamlit as st
 
@@ -29,6 +31,173 @@ from src.runtime.profile_manager import load_environment, load_profile
 from src.ui.design import page_intro, panel_title
 
 _CONTEXT_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "nmap", "xml", "json", "txt", "log", "md", "csv"]
+_SESSIONS_PATH = Path("data/red_team_sessions.json")
+_MAX_STORED_SESSIONS = 30
+
+_NOISE_LINE_RE = re.compile(
+    r"^(?:"
+    r"[-=*_~`#|>+]{1,12}$"
+    r"|```.*$"
+    r"|(?:whoami|pwd|id|ls|uname(?:\s+-a)?|cat\s+/etc/os-release|ps\s+aux|ss\s+-tulnp|netstat\s+-tulnp)$"
+    r"|(?:\*Adjuntos analizados:\*|Hallazgo/consulta:|->\s*Análisis:)"
+    r")",
+    re.I,
+)
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _new_session_record(
+    title: str = "Sesión inicial Red Team",
+    scope: str = "",
+    target: str = "",
+) -> dict:
+    now = _now_iso()
+    return {
+        "id": uuid4().hex[:10],
+        "title": title,
+        "scope": scope,
+        "target": target,
+        "created_at": now,
+        "updated_at": now,
+        "messages": [],
+    }
+
+
+def _write_sessions_file(sessions: dict[str, dict]) -> None:
+    """Crea el directorio y el JSON si no existen y guarda de forma atómica."""
+    _SESSIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    ordered = sorted(
+        sessions.items(),
+        key=lambda kv: kv[1].get("updated_at", ""),
+        reverse=True,
+    )[:_MAX_STORED_SESSIONS]
+    trimmed = dict(ordered)
+    tmp_path = _SESSIONS_PATH.with_suffix(".json.tmp")
+    tmp_path.write_text(
+        json.dumps({"version": 1, "sessions": trimmed}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    tmp_path.replace(_SESSIONS_PATH)
+
+
+def _load_or_init_disk_sessions() -> dict[str, dict]:
+    """Carga el JSON de sesiones o lo crea inicializado si todavía no existe."""
+    if not _SESSIONS_PATH.exists():
+        initial = _new_session_record("Sesión inicial Red Team")
+        sessions = {initial["id"]: initial}
+        _write_sessions_file(sessions)
+        return sessions
+
+    try:
+        raw = json.loads(_SESSIONS_PATH.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and isinstance(raw.get("sessions"), dict) and raw["sessions"]:
+            return raw["sessions"]
+    except Exception:
+        pass
+
+    initial = _new_session_record("Sesión inicial Red Team")
+    sessions = {initial["id"]: initial}
+    _write_sessions_file(sessions)
+    return sessions
+
+
+def _sync_session_to_ui(session: dict) -> None:
+    st.session_state["red_scope"] = session.get("scope", "")
+    st.session_state["red_target"] = session.get("target", "")
+    st.session_state["red_chat_history"] = [
+        (m.get("user", ""), m.get("assistant", "")) for m in session.get("messages", [])
+    ]
+    st.session_state.pop("red_report_bundle", None)
+
+
+def _ensure_sessions_state() -> tuple[dict[str, dict], str]:
+    if "red_sessions" not in st.session_state:
+        disk_sessions = _load_or_init_disk_sessions()
+        st.session_state["red_sessions"] = disk_sessions
+        latest_id = max(disk_sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+        st.session_state["red_active_session_id"] = latest_id
+
+    sessions: dict[str, dict] = st.session_state["red_sessions"]
+    if not sessions:
+        sessions = _load_or_init_disk_sessions()
+        st.session_state["red_sessions"] = sessions
+
+    active_id = st.session_state.get("red_active_session_id", "")
+    if active_id not in sessions:
+        active_id = max(sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+        st.session_state["red_active_session_id"] = active_id
+
+    if not st.session_state.get("red_hydrated", False):
+        _sync_session_to_ui(sessions[active_id])
+        st.session_state["red_hydrated"] = True
+
+    return sessions, active_id
+
+
+def _create_new_chat() -> None:
+    sessions, _ = _ensure_sessions_state()
+    rec = _new_session_record(f"Chat Red Team #{len(sessions) + 1}")
+    sessions[rec["id"]] = rec
+    st.session_state["red_active_session_id"] = rec["id"]
+    st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
+    st.session_state["red_hydrated"] = True
+    _sync_session_to_ui(rec)
+    _write_sessions_file(sessions)
+
+
+def _delete_active_chat() -> None:
+    sessions, active_id = _ensure_sessions_state()
+    if len(sessions) <= 1:
+        fresh = _new_session_record("Sesión inicial Red Team")
+        st.session_state["red_sessions"] = {fresh["id"]: fresh}
+        st.session_state["red_active_session_id"] = fresh["id"]
+        st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
+        _sync_session_to_ui(fresh)
+        _write_sessions_file(st.session_state["red_sessions"])
+        return
+
+    sessions.pop(active_id, None)
+    next_id = max(sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+    st.session_state["red_active_session_id"] = next_id
+    st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
+    _sync_session_to_ui(sessions[next_id])
+    _write_sessions_file(sessions)
+
+
+def _persist_session_meta(scope: str, target: str) -> None:
+    sessions, active_id = _ensure_sessions_state()
+    rec = sessions[active_id]
+    new_scope = scope.strip()
+    new_target = target.strip()
+    if rec.get("scope") != new_scope or rec.get("target") != new_target:
+        rec["scope"] = new_scope
+        rec["target"] = new_target
+        rec["updated_at"] = _now_iso()
+        _write_sessions_file(sessions)
+
+
+def _persist_turn(user_msg: str, bot_msg: str, scope: str, target: str) -> None:
+    sessions, active_id = _ensure_sessions_state()
+    rec = sessions[active_id]
+    msgs = list(rec.get("messages", []))
+    msgs.append({"user": user_msg, "assistant": bot_msg})
+    rec["messages"] = msgs[-24:]
+    rec["scope"] = scope.strip()
+    rec["target"] = target.strip()
+    rec["updated_at"] = _now_iso()
+
+    if rec.get("title", "").startswith(("Chat Red Team #", "Sesión inicial", "Nueva sesión")):
+        clean_q = " ".join(user_msg.splitlines()[0].split())[:42]
+        if target.strip():
+            rec["title"] = f"{target.strip()} · {clean_q}" if clean_q else target.strip()
+        elif clean_q:
+            rec["title"] = clean_q
+
+    st.session_state["red_chat_history"] = [(m["user"], m["assistant"]) for m in rec["messages"]][-16:]
+    _write_sessions_file(sessions)
 
 
 def _configure_tesseract() -> str | None:
@@ -83,20 +252,6 @@ def _extract_image_ocr(raw_bytes: bytes) -> str:
         except Exception:
             continue
     return ""
-
-
-def _clear_red_team() -> None:
-    st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
-    for key in (
-        "red_scope",
-        "red_target",
-        "red_report_notes",
-        "red_report_paste",
-        "red_report_bundle",
-        "red_chat_history",
-        "red_scroll_to_bottom",
-    ):
-        st.session_state.pop(key, None)
 
 
 def _summarize_nmap_text(raw_text: str, max_chars: int = 7500) -> str:
@@ -173,18 +328,6 @@ def _summarize_context_file(uploaded_file) -> str:
             pass
 
     return f"[Archivo {name} · sha256:{digest_short}]:\n{text[:6000]}"
-
-
-
-_NOISE_LINE_RE = re.compile(
-    r"^(?:"
-    r"[-=*_~`#|>+]{1,12}$"
-    r"|```.*$"
-    r"|(?:whoami|pwd|id|ls|uname(?:\s+-a)?|cat\s+/etc/os-release|ps\s+aux|ss\s+-tulnp|netstat\s+-tulnp)$"
-    r"|(?:\*Adjuntos analizados:\*|Hallazgo/consulta:|->\s*Análisis:)"
-    r")",
-    re.I,
-)
 
 
 def _extract_clean_findings_from_history(history: list[tuple[str, str]], max_items: int = 24) -> str:
@@ -271,14 +414,50 @@ def _render_scroll_to_bottom() -> None:
 
 
 def show_red_team() -> None:
+    sessions, active_id = _ensure_sessions_state()
+
     page_intro(
         "Copiloto Red Team (`pentest-coder`)",
-        "Indica el alcance, adjunta salidas o capturas en el chat y genera tu reporte de hallazgos cuando lo necesites.",
+        "Gestiona tus chats persistentes, indica el alcance, adjunta salidas o capturas y genera tu reporte.",
     )
 
     with st.container(key="red_context_bar", border=True):
-        panel_title("radar", "Alcance y reporte de hallazgos")
-        c1, c2, c3 = st.columns([2, 2, 1])
+        panel_title("radar", "Historial de chats, alcance y reporte")
+
+        ordered_ids = [
+            sid for sid, _ in sorted(
+                sessions.items(),
+                key=lambda kv: kv[1].get("updated_at", ""),
+                reverse=True,
+            )
+        ]
+
+        h_col1, h_col2, h_col3 = st.columns([3, 1, 1])
+        selected_id = h_col1.selectbox(
+            "Conversaciones guardadas",
+            options=ordered_ids,
+            index=ordered_ids.index(active_id) if active_id in ordered_ids else 0,
+            format_func=lambda sid: (
+                f"{sessions[sid].get('title', 'Chat')} "
+                f"({len(sessions[sid].get('messages', []))} turnos)"
+            ),
+            key="red_session_selector",
+        )
+        if selected_id != active_id:
+            st.session_state["red_active_session_id"] = selected_id
+            st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
+            _sync_session_to_ui(sessions[selected_id])
+            st.rerun()
+
+        with h_col2:
+            st.write("")
+            st.button("Nuevo chat", on_click=_create_new_chat, key="red_new_chat", icon=":material/add:")
+
+        with h_col3:
+            st.write("")
+            st.button("Borrar chat", on_click=_delete_active_chat, key="red_del_chat", icon=":material/delete:")
+
+        c1, c2 = st.columns([2, 2])
         scope = c1.text_input(
             "Alcance autorizado",
             placeholder="192.168.1.0/24, 192.168.1.38",
@@ -289,16 +468,14 @@ def show_red_team() -> None:
             placeholder="192.168.1.38",
             key="red_target",
         )
-        with c3:
-            st.write("")
-            st.button("Limpiar todo", on_click=_clear_red_team, key="red_clear", icon=":material/restart_alt:")
+        _persist_session_meta(scope, target)
 
         with st.expander("Generar reporte de hallazgos (Markdown / JSON)", expanded=False, icon=":material/description:"):
             r_notes = st.text_area(
                 "Hallazgos o notas para el reporte (si lo dejas vacío, toma un resumen del chat)",
                 key="red_report_notes",
                 height=95,
-                placeholder="vsftpd 2.3.4 detectado en 21/tcp; revisar configuración, servicios expuestos y mitigaciones.",
+                placeholder="Hallazgos, servicios expuestos, accesos obtenidos y mitigaciones.",
             )
             r_cols = st.columns([1, 2])
             r_fmt = r_cols[0].selectbox("Formato de salida pegada", FORMATS, key="red_report_fmt")
@@ -326,7 +503,6 @@ def show_red_team() -> None:
 
     st.divider()
 
-    # 1. Contenedor de mensajes: siempre queda ENCIMA de los adjuntos y del input
     chat_box = st.container()
     history: list[tuple[str, str]] = st.session_state.get("red_chat_history", [])
     with chat_box:
@@ -336,7 +512,6 @@ def show_red_team() -> None:
             with st.chat_message("assistant"):
                 st.markdown(bot_msg)
 
-    # 2. Zona de adjuntos y entrada siempre AL FINAL del hilo
     with st.container(key="red_composer_footer", border=True):
         uploader_key = f"red_context_files_{st.session_state.get('red_generation', 0)}"
         context_files = st.file_uploader(
@@ -368,7 +543,6 @@ def show_red_team() -> None:
         if attached_names:
             display_prompt += f"\n\n*Adjuntos analizados:* `{', '.join(attached_names)}`"
 
-        # Pintamos dentro de chat_box (encima del uploader y chat_input)
         with chat_box:
             with st.chat_message("user"):
                 st.markdown(display_prompt)
@@ -399,7 +573,7 @@ def show_red_team() -> None:
                         status.update(label="Error durante el procesamiento", state="error", expanded=False)
                 st.markdown(reply)
 
-        st.session_state["red_chat_history"] = [*history, (display_prompt, reply)][-16:]
+        _persist_turn(display_prompt, reply, effective_scope, effective_target)
         if context_files:
             st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
         st.session_state["red_scroll_to_bottom"] = True
