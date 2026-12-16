@@ -1,7 +1,10 @@
-"""Consola local de auditorías y resultados en Streamlit."""
+"""Consola local de SovereignSec AI: anonimización con AegisDoc, Blue Team y Red Team."""
 
-import sys
+from io import BytesIO
+import os
 from pathlib import Path
+import shutil
+import sys
 
 import streamlit as st
 
@@ -11,190 +14,359 @@ if not __package__:
     if project_root not in sys.path:
         sys.path.insert(0, project_root)
 
-from src.graph.scenarios import SCENARIOS
-from src.graph.workflow import EVIDENCE_LABELS, Evidence, run_workflow
-from src.state.security_state import SecurityState
-from src.tools.pcap_ingestor import ForensicInputError, LOG_SUFFIXES, MAX_EVIDENCE_BYTES, read_network_evidence
-from src.ui.dfir import show_dfir_case
+from src.privacy.aegisdoc import AegisDoc, RedactionResult
 from src.ui.design import masthead, page_intro, panel_title, profile_details
+from src.ui.dfir import show_dfir_case
 from src.ui.red_team import show_red_team
 
-_SEVERITY = {
-    "critical": "Crítica", "high": "Alta", "medium": "Media", "low": "Baja", "info": "Informativa",
-}
-_CATEGORY = {
-    "red_team": "Superficie HTTP", "blue_team": "SOC", "cloud_sec": "Infraestructura",
-    "ai_safety": "Seguridad de IA", "grc": "Gobernanza y cumplimiento", "privacy": "Privacidad",
-}
+_AEGISDOC_EXTENSIONS = [
+    "pdf",
+    "docx",
+    "txt",
+    "log",
+    "md",
+    "csv",
+    "json",
+    "yaml",
+    "yml",
+    "xml",
+    "conf",
+    "cfg",
+    "ini",
+    "env",
+    "py",
+    "sh",
+    "ps1",
+]
+_MAX_DOC_BYTES = 15 * 1024 * 1024  # 15 MiB
 
 
-def _load_scenario() -> None:
-    st.session_state["audit_generation"] = st.session_state.get("audit_generation", 0) + 1
-    st.session_state.pop("last_result", None)
-    scenario = SCENARIOS[st.session_state["scenario"]]
-    st.session_state["scope"] = scenario.target_scope
-    st.session_state["context"] = scenario.evidence.text
-    st.session_state["kind"] = scenario.evidence.kind
-    st.session_state["filename"] = scenario.evidence.filename
+def _configure_tesseract(pytesseract_mod) -> str | None:
+    """Ubica el binario de Tesseract en Windows o PATH y configura pytesseract."""
+    if pytesseract_mod is None:
+        return None
 
+    candidates: list[Path] = []
+    env_cmd = os.environ.get("TESSERACT_CMD", "").strip()
+    if env_cmd:
+        candidates.append(Path(env_cmd))
 
-def _clear_audit_inputs() -> None:
-    st.session_state["audit_generation"] = st.session_state.get("audit_generation", 0) + 1
-    st.session_state["scope"] = ""
-    st.session_state["context"] = ""
-    st.session_state["filename"] = ""
-    st.session_state.pop("last_result", None)
+    which_cmd = shutil.which("tesseract")
+    if which_cmd:
+        candidates.append(Path(which_cmd))
 
-
-def _show_findings(state: SecurityState) -> None:
-    left, right = st.columns(2)
-    severity = left.multiselect("Severidad", _SEVERITY, format_func=_SEVERITY.__getitem__, key="severity_filter")
-    category = right.multiselect("Categoría", _CATEGORY, format_func=_CATEGORY.__getitem__, key="category_filter")
-    findings = [
-        item for item in state["findings"]
-        if (not severity or item["severity"] in severity) and (not category or item["category"] in category)
-    ]
-    if not findings:
-        message = "Ningún hallazgo coincide con los filtros." if state["findings"] else "Sin hallazgos en esta corrida."
-        st.info(message)
-        return
-    st.dataframe(
+    candidates.extend(
         [
-            {
-                "Hallazgo": item["title"],
-                "Severidad": _SEVERITY[item["severity"]],
-                "Categoría": _CATEGORY[item["category"]],
-            }
-            for item in findings
-        ],
-        hide_index=True,
+            Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
+            Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
+        ]
     )
-    for item in findings:
-        with st.expander(item["title"]):
-            st.text(item["description"])
-            st.caption("Evidencia saneada")
-            st.text(item["evidence_sanitized"])
-            st.caption("Remediación")
-            st.text(item["remediation"])
-            st.caption(", ".join(item["frameworks"]))
+
+    for candidate in candidates:
+        if candidate.is_file():
+            pytesseract_mod.pytesseract.tesseract_cmd = str(candidate)
+            return str(candidate)
+    return None
 
 
-def _show_artifacts(state: SecurityState) -> None:
-    artifacts = state["artifacts"]
-    report = artifacts["final_report_md"]
-    st.download_button(
-        "Descargar informe Markdown",
-        report,
-        "sovereignsec-informe.md",
-        "text/markdown",
-    )
-    with st.expander("Vista previa del informe", expanded=True):
-        st.markdown(report)
-    for key, label, extension, language in (
-        ("blue_team_sigma_yml", "Reglas Sigma", "yml", "yaml"),
-        ("blue_team_yara", "Regla YARA", "yar", "text"),
-    ):
-        if data := artifacts.get(key):
-            with st.expander(label):
-                st.download_button(f"Descargar {label}", data, f"sovereignsec.{extension}", "text/plain", key=key)
-                st.code(data, language=language)
+def _ocr_image_bytes(image_bytes: bytes) -> str:
+    """Extrae texto por OCR desde bytes de imagen usando Pillow + pytesseract si están disponibles."""
+    try:
+        from PIL import Image, ImageOps
+        import pytesseract
+    except ImportError:
+        return ""
+
+    if not _configure_tesseract(pytesseract):
+        return ""
+
+    try:
+        img = Image.open(BytesIO(image_bytes))
+        gray = ImageOps.grayscale(img)
+    except Exception:
+        return ""
+
+    for lang in ("spa+eng", "eng", None):
+        try:
+            text = (
+                pytesseract.image_to_string(gray, lang=lang).strip()
+                if lang
+                else pytesseract.image_to_string(gray).strip()
+            )
+            if text:
+                return text
+        except Exception:
+            continue
+    return ""
 
 
-def _show_result(state: SecurityState) -> None:
+def _extract_docx_text(raw: bytes) -> tuple[str, list[str]]:
+    notes: list[str] = []
+    try:
+        from docx import Document
+    except ImportError:
+        return "", ["Instala `python-docx` para extraer texto de archivos .docx."]
+
+    doc = Document(BytesIO(raw))
+    parts: list[str] = []
+    for paragraph in doc.paragraphs:
+        if paragraph.text.strip():
+            parts.append(paragraph.text.strip())
+    for table in doc.tables:
+        for row in table.rows:
+            cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+            if cells:
+                parts.append(" | ".join(cells))
+    return "\n".join(parts), notes
+
+
+def _extract_pdf_text(raw: bytes, *, force_ocr: bool = False) -> tuple[str, list[str]]:
+    """Extrae texto de PDF (nativo y/o OCR vía PyMuPDF si está escaneado)."""
+    notes: list[str] = []
+    pages_text: list[str] = []
+
+    try:
+        import pymupdf
+
+        doc = pymupdf.open(stream=raw, filetype="pdf")
+        ocr_used = 0
+        for idx, page in enumerate(doc, start=1):
+            native = (page.get_text("text") or "").strip()
+            if native and not force_ocr:
+                pages_text.append(f"--- Página {idx} ---\n{native}")
+            else:
+                pix = page.get_pixmap(dpi=250)
+                ocr_txt = _ocr_image_bytes(pix.tobytes("png"))
+                if ocr_txt:
+                    ocr_used += 1
+                    pages_text.append(f"--- Página {idx} (OCR) ---\n{ocr_txt}")
+                elif native:
+                    pages_text.append(f"--- Página {idx} ---\n{native}")
+        doc.close()
+        if ocr_used:
+            notes.append(f"OCR aplicado en {ocr_used} página(s) del PDF.")
+        if not pages_text:
+            notes.append("No se pudo extraer texto ni OCR del PDF (revisa Tesseract o la calidad del escaneo).")
+        return "\n\n".join(pages_text), notes
+    except ImportError:
+        pass
+
+    try:
+        from pypdf import PdfReader
+
+        reader = PdfReader(BytesIO(raw))
+        for idx, page in enumerate(reader.pages, start=1):
+            txt = (page.extract_text() or "").strip()
+            if txt:
+                pages_text.append(f"--- Página {idx} ---\n{txt}")
+        if pages_text:
+            notes.append("Texto extraído con pypdf (instala `pymupdf` para renderizar páginas y aplicar OCR).")
+            return "\n\n".join(pages_text), notes
+    except Exception:
+        pass
+
+    notes.append("Instala `pymupdf` (y `pytesseract` + `Pillow` para OCR en PDFs escaneados) para procesar PDFs.")
+    return "", notes
+
+
+def _extract_uploaded_document(raw: bytes, filename: str, *, force_ocr: bool = False) -> tuple[str, list[str]]:
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".docx":
+        return _extract_docx_text(raw)
+    if suffix == ".pdf":
+        return _extract_pdf_text(raw, force_ocr=force_ocr)
+    return raw.decode("utf-8", errors="replace"), []
+
+
+def _clear_aegisdoc_state() -> None:
+    st.session_state["aegis_upload_gen"] = st.session_state.get("aegis_upload_gen", 0) + 1
+    for key in ("aegis_paste_text", "aegis_last_result"):
+        st.session_state.pop(key, None)
+
+
+def _render_redaction_output(
+    result: RedactionResult,
+    source_label: str,
+    output_name: str,
+    extraction_notes: list[str],
+    extracted_preview: str,
+) -> None:
     st.divider()
-    st.header("Resultados de auditoría", anchor=False)
-    st.text(f"Alcance evaluado · {state['target_scope']}")
-    overview = st.columns(4)
-    overview[0].metric("Perfil", state["profile"])
-    overview[1].metric("Hallazgos", len(state["findings"]))
-    overview[2].metric("Controles", len(state["retrieved_controls"]))
-    overview[3].metric("Datos sensibles", "Sí" if state["contains_sensitive_data"] else "No")
-    if state["errors"]:
-        with st.expander("Incidencias de la ejecución"):
-            for error in state["errors"]:
-                st.text(error)
+    st.subheader(f"Resultado de anonimización · {source_label}", anchor=False)
 
-    findings, privacy, controls, artifacts = st.tabs(("Hallazgos", "Privacidad", "Controles", "Artefactos"))
-    with findings:
-        _show_findings(state)
-    with privacy:
-        st.subheader("Bitácora de AegisDoc")
-        if state["redaction_log"]:
-            for entry in state["redaction_log"]:
-                st.text(entry)
-        else:
-            st.text("El detector no registró redacciones.")
-        st.subheader("Contexto saneado")
-        st.code(state["sanitized_context"], language="text")
-    with controls:
-        for control in state["retrieved_controls"]:
-            st.text(control)
-        if not state["retrieved_controls"]:
-            st.info("Sin controles recuperados.")
-    with artifacts:
-        _show_artifacts(state)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Datos sensibles detectados", "Sí" if result.contains_sensitive_data else "No")
+    m2.metric("Clasificación", result.sensitivity)
+    m3.metric("Reglas activadas", len(result.redaction_log))
+
+    for note in extraction_notes:
+        st.caption(f"Nota de extracción: {note}")
+
+    st.download_button(
+        "Descargar documento anonimizado",
+        data=result.sanitized_context.encode("utf-8"),
+        file_name=output_name,
+        mime="text/plain",
+        type="primary",
+        key="aegis_download_sanitized",
+    )
+
+    st.markdown("**Bitácora de redacciones (AegisDoc)**")
+    if result.redaction_log:
+        for entry in result.redaction_log:
+            st.text(f"• {entry}")
+    else:
+        st.info("No se detectaron coincidencias con las reglas actuales de AegisDoc.")
+
+    st.markdown("**Contenido anonimizado**")
+    st.code(result.sanitized_context, language="text", line_numbers=True)
+
+    with st.expander("Ver texto extraído antes de anonimizar"):
+        st.code(extracted_preview, language="text", line_numbers=True)
 
 
-def _show_audit() -> str:
-    page_intro("Auditoría de seguridad", "Define el alcance y añade la evidencia que quieres analizar.")
-    evidence, settings = st.columns([2.1, 1], gap="medium")
-    with settings, st.container(key="settings", border=True):
+def _show_aegisdoc_panel() -> str:
+    page_intro(
+        "AegisDoc · Anonimización de documentos",
+        "Sube PDFs (incluidos escaneados con OCR), documentos DOCX o archivos de texto para anonimizarlos localmente.",
+    )
+
+    doc_col, cfg_col = st.columns([2.2, 1], gap="medium")
+
+    with cfg_col, st.container(key="settings", border=True):
         panel_title("tune", "Configuración")
-        profile = st.radio("Perfil de ejecución", ("full", "lite"), horizontal=True,
-                           format_func=str.capitalize, key="execution_profile", width="stretch")
+        profile = st.radio(
+            "Perfil de ejecución",
+            ("full", "lite"),
+            horizontal=True,
+            format_func=str.capitalize,
+            key="execution_profile",
+            width="stretch",
+        )
         st.caption("Procesamiento secuencial." if profile == "lite" else "Procesamiento en paralelo.")
-        st.selectbox("Escenario de ejemplo", tuple(SCENARIOS), key="scenario", on_change=_load_scenario)
         profile_details(profile)
-    if "scope" not in st.session_state:
-        _load_scenario()
-    with evidence, st.container(key="evidence", border=True):
-        panel_title("description", "Evidencia")
-        kind_col, scope_col = st.columns([2, 3])
-        kind = kind_col.selectbox("Tipo de evidencia", EVIDENCE_LABELS,
-                                  format_func=EVIDENCE_LABELS.__getitem__, key="kind")
-        scope = scope_col.text_input("Alcance", key="scope", placeholder="URL, sistema o entorno")
-        filename = st.text_input("Nombre del archivo IaC", key="filename") if kind == "iac" else "manifest.yaml"
-        upload = st.file_uploader(
-            "Captura o registro local (hasta 25 MiB)",
-            type=sorted(suffix[1:] for suffix in LOG_SUFFIXES),
-            key=f"audit_upload_{st.session_state.get('audit_generation', 0)}",
-        ) if kind == "logs" else None
-        context = st.text_area("Contexto o evidencia", height=176, key="context",
-                               placeholder="Pega aquí los datos que quieres revisar…")
-        with st.container(horizontal=True, key="audit_actions"):
-            submitted = st.button("Ejecutar auditoría", type="primary", icon=":material/play_arrow:", key="audit_run")
-            st.button("Limpiar", on_click=_clear_audit_inputs, icon=":material/restart_alt:", key="audit_clear")
-    if submitted:
-        if not scope.strip() or (upload is None and not context.strip()) or not filename.strip():
-            st.error("Completa el alcance, la evidencia y, para IaC, el nombre del archivo.")
+
+    with doc_col, st.container(key="aegisdoc_panel", border=True):
+        panel_title("lock", "Documento a anonimizar")
+
+        upload_gen = st.session_state.get("aegis_upload_gen", 0)
+        uploaded_files = st.file_uploader(
+            "Sube uno o más documentos (.pdf, .docx, .txt, .log, .json, .yaml, etc. · hasta 15 MiB)",
+            type=_AEGISDOC_EXTENSIONS,
+            accept_multiple_files=True,
+            key=f"aegis_files_{upload_gen}",
+        )
+
+        c_opt1, c_opt2 = st.columns(2)
+        preserve_ips = c_opt1.checkbox(
+            "Conservar IPs internas/privadas",
+            value=False,
+            key="aegis_preserve_ips",
+        )
+        force_ocr = c_opt2.checkbox(
+            "Forzar OCR en todas las páginas PDF",
+            value=False,
+            key="aegis_force_ocr",
+        )
+
+        c_opt3, c_opt4, c_opt5 = st.columns(3)
+        redact_names = c_opt3.checkbox("Anonimizar nombres", value=True, key="aegis_redact_names")
+        redact_addresses = c_opt4.checkbox("Anonimizar direcciones", value=True, key="aegis_redact_addresses")
+        redact_phones = c_opt5.checkbox("Anonimizar teléfonos", value=True, key="aegis_redact_phones")
+
+        pasted_text = st.text_area(
+            "Texto adicional opcional",
+            height=140,
+            key="aegis_paste_text",
+            placeholder="Pega aquí texto adicional si deseas combinarlo o probar sin archivo…",
+        )
+
+        with st.container(horizontal=True, key="aegis_actions"):
+            run_anon = st.button(
+                "Anonimizar documento",
+                type="primary",
+                icon=":material/verified_user:",
+                key="aegis_run_btn",
+            )
+            st.button(
+                "Limpiar",
+                on_click=_clear_aegisdoc_state,
+                icon=":material/restart_alt:",
+                key="aegis_clear_btn",
+            )
+
+    if run_anon:
+        chunks: list[str] = []
+        labels: list[str] = []
+        all_notes: list[str] = []
+
+        if uploaded_files:
+            for uf in uploaded_files:
+                raw = uf.getvalue()
+                if len(raw) > _MAX_DOC_BYTES:
+                    st.error(f"El archivo `{uf.name}` supera el límite de 15 MiB.")
+                    return profile
+                extracted, notes = _extract_uploaded_document(raw, uf.name, force_ocr=force_ocr)
+                all_notes.extend(f"{uf.name}: {n}" for n in notes)
+                chunks.append(f"===== ARCHIVO: {uf.name} =====\n{extracted}")
+                labels.append(uf.name)
+
+        if pasted_text and pasted_text.strip():
+            chunks.append(f"===== TEXTO PEGADO =====\n{pasted_text.strip()}")
+            labels.append("texto_pegado")
+
+        if not chunks:
+            st.warning("Sube al menos un documento o pega texto para anonimizar.")
         else:
-            with st.spinner("Analizando la evidencia…"):
-                try:
-                    if upload is not None:
-                        filename = upload.name
-                        context = read_network_evidence(upload.getvalue(), filename)
-                    state = run_workflow(scope, Evidence(context, st.session_state["kind"], filename), profile=profile)
-                except ForensicInputError as error:
-                    st.error(str(error))
-                except (ValueError, RuntimeError, OSError):
-                    st.error("No se pudo completar la auditoría. Revisa la evidencia y la memoria local.")
-                else:
-                    st.session_state["last_result"] = state
-    if "last_result" in st.session_state:
-        _show_result(st.session_state["last_result"])
+            combined_input = "\n\n".join(chunks)
+            source_label = ", ".join(labels)
+            base_stem = Path(uploaded_files[0].name).stem if len(uploaded_files) == 1 else "documento_anonimizado"
+            output_name = f"{base_stem}_sanitizado.txt"
+
+            try:
+                with st.spinner("Extrayendo texto y redactando datos sensibles con AegisDoc…"):
+                    engine = AegisDoc()
+                    redaction = engine.sanitize(
+                        combined_input,
+                        sensitivity="internal",
+                        preserve_network_addresses=preserve_ips,
+                        redact_names=redact_names,
+                        redact_addresses=redact_addresses,
+                        redact_phones=redact_phones,
+                    )
+                st.session_state["aegis_last_result"] = (
+                    redaction,
+                    source_label,
+                    output_name,
+                    all_notes,
+                    combined_input,
+                )
+            except Exception as exc:
+                st.error(f"No se pudo anonimizar el documento con AegisDoc: {exc}")
+
+    if "aegis_last_result" in st.session_state:
+        saved_result, saved_label, saved_out, saved_notes, saved_raw_txt = st.session_state["aegis_last_result"]
+        _render_redaction_output(saved_result, saved_label, saved_out, saved_notes, saved_raw_txt)
+
     return profile
 
 
 def main() -> None:
     st.set_page_config(page_title="SovereignSec AI", page_icon=":material/shield:", layout="wide")
     masthead()
-    audit, dfir, red = st.tabs((":material/fact_check: Auditoría", ":material/shield: Blue Team",
-                                ":material/radar: Red Team"), key="workspace")
-    with audit:
-        profile = _show_audit()
-    with dfir:
+    aegis_tab, dfir_tab, red_tab = st.tabs(
+        (
+            ":material/verified_user: AegisDoc",
+            ":material/shield: Blue Team",
+            ":material/radar: Red Team",
+        ),
+        key="workspace",
+    )
+    with aegis_tab:
+        profile = _show_aegisdoc_panel()
+    with dfir_tab:
         show_dfir_case(profile)
-    with red:
+    with red_tab:
         show_red_team()
 
 

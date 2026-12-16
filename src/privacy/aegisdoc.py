@@ -1,10 +1,10 @@
 """Clasificación heurística y redacción de texto antes de usarlo como contexto."""
 
-import re
 from collections import Counter
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 from pathlib import Path
+import re
 from typing import Literal
 
 import yaml
@@ -36,6 +36,51 @@ _PATTERNS = {
     "ipv4_private": re.compile(r"(?<![\d.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?!\d|\.[0-9])"),
     "cedula_ve": re.compile(r"\b[VE][ -]*[0-9]{6,9}\b|\b[VE][ -]*[0-9]{1,3}(?:\.[0-9]{3}){2}\b", re.IGNORECASE),
 }
+
+_PHONE_RE = re.compile(
+    r"(?<!\w)(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)\d{3,4}[\s.-]?\d{3,4}(?!\w)"
+)
+_CASE_PREFIX_RE = re.compile(
+    r"\b(?:asunto|expediente|exp\.?|radicado|causa|n[°oº]?\.?)\s*[:#-]?\s*(?:[A-Z0-9]+[-/]+)*$",
+    re.IGNORECASE,
+)
+
+_ADDRESS_RE = re.compile(
+    r"[\"“']?\b(?:av(?:enida|\.)?|calle|cll\.?|urb(?:anizaci[oó]n|\.)?|sector|quinta|qta\.?|"
+    r"edif(?:icio|\.)?|edf\.?|piso|apto\.?|apartamento|carrera|cra\.?|diagonal|transversal|"
+    r"barrio|parcelamiento|residencias|res\.?)\s+"
+    r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9°º.,#\-/“”\"'\n ]{3,180}?"
+    r"(?=(?:[.;]\s|\n\s*\n|$|[\"”']\s*;|;\s*y\s+a\s+todas|a\s+darse\s+por\s+citados|"
+    r"dentro\s+de\s+las|a\s+los\s+fines|quien\s+en\s+vida))",
+    re.IGNORECASE,
+)
+
+_TITLED_NAME_RE = re.compile(
+    r"\b(?:ciudadan[oa]|dr(?:a|\.)?|lic(?:do|da|\.)?|ing(?:enier[oa]|\.)?|abg(?:do|da|\.)?|"
+    r"sr(?:a|\.)?|prof(?:a|\.)?|titular|paciente|usuario|nombre)\s+"
+    r"([A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑ'\-]+(?:\s+(?:de|del|la|las|los|y|[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑ'\-]+)){1,4})",
+)
+
+_ALLCAPS_NAME_RE = re.compile(
+    r"\b(?:SUCESI[OÓ]N\s+)?([A-ZÁÉÍÓÚÜÑ]{2,}(?:\s+(?:DE|DEL|LA|LAS|LOS|Y|[A-ZÁÉÍÓÚÜÑ]{2,})){1,4})\b"
+)
+
+_ORG_STOPWORDS = {
+    "REPÚBLICA BOLIVARIANA DE VENEZUELA",
+    "PODER",
+    "PODER JUDICIAL",
+    "PODER PÚBLICO",
+    "TRIBUNAL SUPREMO DE JUSTICIA",
+    "CIRCUNSCRIPCIÓN JUDICIAL",
+    "ÁREA METROPOLITANA DE CARACAS",
+    "DIOS Y FEDERACIÓN",
+    "LA JUEZ",
+    "EDICTO",
+    "ASUNTO",
+    "DESALOJO",
+    "LOCAL COMERCIAL",
+}
+
 _PRIVATE_NETWORKS = tuple(
     IPv4Network(network)
     for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10")
@@ -52,6 +97,23 @@ def _is_internal_ipv6(value: str) -> bool:
     if address.ipv4_mapped is not None:
         return any(address.ipv4_mapped in network for network in _PRIVATE_NETWORKS)
     return address.is_link_local or address.is_loopback or address in _IPV6_UNIQUE_LOCAL
+
+
+def _looks_like_phone(candidate: str, full_text: str = "", start: int = 0) -> bool:
+    digits = re.sub(r"\D", "", candidate)
+    if len(digits) < 7 or len(digits) > 15:
+        return False
+    # Evita fechas compactas tipo 08112023 o códigos puramente numéricos de 8 dígitos sin prefijo/separador
+    if re.fullmatch(r"\d{8}", digits) and ("-" not in candidate and " " not in candidate and "+" not in candidate):
+        return False
+    # Evita números de expediente/radicado con formato AAAA-NNNNNN o precedidos por etiqueta de asunto/expediente
+    if re.fullmatch(r"(?:19|20)\d{2}-\d{4,8}", candidate.strip()):
+        return False
+    if full_text:
+        prefix = full_text[max(0, start - 32):start]
+        if _CASE_PREFIX_RE.search(prefix):
+            return False
+    return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,11 +157,33 @@ class AegisDoc:
         if self._replacements.keys() != _PATTERNS.keys():
             raise ValueError("Faltan reglas de redacción obligatorias.")
 
+        extra = policy.get("extra_redactions") if isinstance(policy.get("extra_redactions"), dict) else {}
+        self._extra_markers: dict[str, str] = {
+            "phone": extra.get("phone", "[REDACTED_PHONE]"),
+            "address": extra.get("address", "[REDACTED_ADDRESS]"),
+            "person_name": extra.get("person_name", "[REDACTED_PERSON]"),
+        }
+
+    def _marker_for(self, kind: str) -> str:
+        if kind == "ipv6_internal":
+            return self._replacements["ipv4_private"]
+        if kind in self._replacements:
+            return self._replacements[kind]
+        return self._extra_markers.get(kind, "[REDACTED]")
+
     def sanitize(
-        self, text: str, *, sensitivity: Sensitivity = "internal", preserve_network_addresses: bool = False,
+        self,
+        text: str,
+        *,
+        sensitivity: Sensitivity = "internal",
+        preserve_network_addresses: bool = False,
+        redact_names: bool = True,
+        redact_addresses: bool = True,
+        redact_phones: bool = True,
     ) -> RedactionResult:
         if sensitivity not in ("public", "internal", "confidential", "forensic"):
             raise ValueError("Clasificación de sensibilidad desconocida.")
+
         matches: list[tuple[int, int, str]] = []
         for name, pattern in _PATTERNS.items():
             if name == "ipv4_private" and preserve_network_addresses:
@@ -119,9 +203,42 @@ class AegisDoc:
             if ":" in candidate and _is_internal_ipv6(candidate):
                 matches.append((match.start(), match.start() + len(candidate), "ipv6_internal"))
 
+        if redact_phones:
+            for match in _PHONE_RE.finditer(text):
+                if _looks_like_phone(match.group(), text, match.start()):
+                    matches.append((match.start(), match.end(), "phone"))
+
+        if redact_addresses:
+            for match in _ADDRESS_RE.finditer(text):
+                matches.append((match.start(), match.end(), "address"))
+
+        if redact_names:
+            for match in _TITLED_NAME_RE.finditer(text):
+                name_group = match.group(1)
+                if name_group and name_group.upper() not in _ORG_STOPWORDS:
+                    start = match.start(1)
+                    end = match.end(1)
+                    matches.append((start, end, "person_name"))
+
+            for match in _ALLCAPS_NAME_RE.finditer(text):
+                full_match = match.group(0).strip()
+                upper_match = full_match.upper()
+                tail = text[match.end(0) : match.end(0) + 12].lstrip().upper()
+                if (
+                    upper_match in _ORG_STOPWORDS
+                    or upper_match.startswith("PODER ")
+                    or tail.startswith("JUDICIAL")
+                    or any(
+                        stop in upper_match
+                        for stop in ("CIRCUNSCRIPCIÓN", "TRIBUNAL", "REPÚBLICA", "MUNICIPIO")
+                    )
+                ):
+                    continue
+                matches.append((match.start(0), match.end(0), "person_name"))
+
         # Une coincidencias superpuestas para no dejar fragmentos del original.
         spans: list[tuple[int, int, str]] = []
-        for start, end, name in sorted(matches, key=lambda match: (match[0], -match[1])):
+        for start, end, name in sorted(matches, key=lambda m: (m[0], -m[1])):
             if spans and start < spans[-1][1]:
                 previous_start, previous_end, previous_name = spans[-1]
                 spans[-1] = (previous_start, max(previous_end, end), previous_name)
@@ -132,14 +249,17 @@ class AegisDoc:
         counts: Counter[str] = Counter()
         cursor = 0
         for start, end, name in spans:
-            marker = self._replacements["ipv4_private" if name == "ipv6_internal" else name]
+            marker = self._marker_for(name)
             parts.extend((text[cursor:start], marker))
             counts[name] += 1
             cursor = end
         parts.append(text[cursor:])
-        previously_redacted = any(marker in text for marker in self._replacements.values())
+
+        all_markers = (*self._replacements.values(), *self._extra_markers.values())
+        previously_redacted = any(marker in text for marker in all_markers)
         if (spans or previously_redacted) and sensitivity != "forensic":
             sensitivity = "confidential"
+
         return RedactionResult(
             sanitized_context="".join(parts),
             sensitivity=sensitivity,

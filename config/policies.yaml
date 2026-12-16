@@ -11,6 +11,10 @@ aegisdoc:
       replacement: "[REDACTED_GOV_ID]"
     - name: "private_key"
       replacement: "[REDACTED_PRIVATE_KEY]"
+  extra_redactions:
+    phone: "[REDACTED_PHONE]"
+    address: "[REDACTED_ADDRESS]"
+    person_name: "[REDACTED_PERSON]"
 
 grc_frameworks:
   - "ISO/IEC 27001"
