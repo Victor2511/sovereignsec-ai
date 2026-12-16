@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from src.tools.network_forensics import normalize_domain
 from src.tools.pcap_ingestor import ForensicInputError
 
 _CATALOG = Path(__file__).with_name("sample_intelligence_catalog.json")
@@ -54,6 +55,11 @@ def correlate_sample_intelligence(evidence, document: bytes, sample_bytes):
         except ValueError:
             continue
         reference = f"{hashes[digest]} · coincidencia exacta {digest} · fuente externa declarada {source}"
+        domains = record.get("c2_domains")
+        if isinstance(domains, list):
+            for value in domains[:16]:
+                if isinstance(value, str) and (domain := normalize_domain(value)):
+                    evidence.add("sample_c2_intel", domain, reference, certainty="inferred")
         for field, kind in (("family", "malware_family"), ("actor", "sample_actor"),
                             ("first_written", "sample_first_written"), ("driver", "sample_driver_intel")):
             value = record.get(field)

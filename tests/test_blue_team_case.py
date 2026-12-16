@@ -19,7 +19,7 @@ from src.agents.blue_team_case import add_case_evidence, answer_case, memory_plu
 from src.main import main
 from src.tools.capture_forensics import analyze_capture
 from src.tools.memory_forensics import parse_volatility
-from src.tools.memory_forensics import analyze_memory_dump, register_memory_dump
+from src.tools.memory_forensics import analyze_memory_dump, correlate_memory_domains, register_memory_dump
 from src.tools.dfir_evidence import EvidenceBuilder, Observation
 from src.tools.dfir_transfers import Transfers
 from src.tools.pcap_ingestor import ForensicInputError
@@ -563,6 +563,68 @@ def test_sample_field_mode_static_pe_and_local_yara():
     assert any(fact.kind == "pe_section" and "entropía" in fact.value for fact in sample.observations)
     assert "T1027.002" in answer_case(case, "", mode="report").text
     assert "No observable" in answer_case((analyze_sample(data, "plain.exe"),), "familia de malware").text
+
+
+def test_parent_socket_and_startup_path_are_correlated_per_dump(tmp_path):
+    path = r"C:\ProgramData\Example\Startup\helper.exe"
+    tree = _memory("pstree", [
+        {"PID": 1, "ImageFileName": "service.exe", "Path": r"C:\Windows\system32\service.exe", "PPID": 2},
+        {"PID": 72, "ImageFileName": "helper.exe", "Path": path, "PPID": 187},
+    ])
+    sockets = _memory("netscan", [
+        {"PID": 1, "Owner": "service.exe", "ForeignAddr": "192.0.2.8", "ForeignPort": 443},
+        {"PID": 187, "Owner": "worker.exe", "ForeignAddr": "192.0.2.9", "ForeignPort": 8443},
+    ])
+    file = tmp_path / "first.mem"
+    file.write_bytes(b"first")
+    dump = register_memory_dump(file)
+    network = EvidenceBuilder("network", "session.pcap", b"session")
+    network.add("callback_peer", "[192.0.2.9]:8443", "paquetes 37 y 40", certainty="inferred")
+    case = (network.finish(), dump.evidence(tree.observations + sockets.observations))
+    q = "A trusted service launches an unfamiliar executable. What is the final full on-disk path?"
+    assert memory_plugins_for_question(q, "auto") == ("pstree", "svcscan")
+    assert answer_case(case, q).text.startswith(path)
+    assert answer_case(case, "¿Cuál es la ruta en disco del implante de persistencia?").text.startswith(path)
+    q = "The reverse shell's outbound traffic is handled by a process that spawns the implant. What is its PID?"
+    assert memory_plugins_for_question(q, "auto") == ("netscan", "pstree")
+    answer = answer_case(case, q)
+    assert answer.focus_pid == "187" and answer.text.startswith("worker.exe (PID 187)")
+    assert all(s in answer.text for s in ("paquetes 37 y 40", "windows.netscan", "windows.pstree", "PPID 187"))
+    assert "service.exe" not in answer.text and "sin confirmar" in answer.text
+    other = tmp_path / "other.mem"
+    other.write_bytes(b"other")
+    split = (dump.evidence(tree.observations), register_memory_dump(other).evidence(sockets.observations))
+    assert "Proceso hijo" not in answer_case(split, q).text
+
+
+def test_intel_domain_exact_hash_memory_corroboration_and_report(tmp_path):
+    data = _pe()
+    record = {"hash": sha256(data).hexdigest(), "source": "https://intel.example.test/sample",
+              "family": "SyntheticStealer", "c2_domains": ["Beacon.example.test", "bad/?x", "127.0.0.1"]}
+    sample = analyze_sample(data, "renamed.bin", intelligence=json.dumps([record]).encode())
+    assert [o.value for o in sample.observations if o.kind == "sample_c2_intel"] == ["beacon.example.test"]
+    record["hash"] = "a" * 64
+    unrelated = analyze_sample(data, "renamed.bin", intelligence=json.dumps([record]).encode())
+    assert not any(o.kind == "sample_c2_intel" for o in unrelated.observations)
+    prefix = b"notbeacon.example.test\0\0"
+    raw = prefix + "beacon.example.test".encode("utf-16-le") + b"\0\0"
+    offset = f"offset {len(prefix):#x}"
+    filename = tmp_path / "endpoint.mem"
+    filename.write_bytes(raw)
+    dump = register_memory_dump(filename)
+    case = correlate_memory_domains((sample, dump.evidence()), dump)
+    assert case == correlate_memory_domains((sample, dump.evidence()), raw)
+    for question in ("El análisis muestra que el malware envía señales a su host de comando y control. ¿Qué FQDN contacta?",
+                     "Which fully qualified domain name (FQDN) does the malware contact for command-and-control?"):
+        result = answer_case(case, question).text
+        assert "beacon.example.test" in result and "intel.example.test" in result
+        assert "utf-16-le" in result and offset in result and "no demuestran" in result
+        assert memory_plugins_for_question(question, "auto") == ()
+    report = render_case_report(case)
+    assert "beacon.example.test" in report and offset in report
+    question = "Sandbox reports associate that hash with a RAT. To which malware family does the final payload belong?"
+    assert answer_case(case, question).text.startswith("SyntheticStealer")
+    assert memory_plugins_for_question(question, "auto") == ()
     with pytest.raises(ForensicInputError):
         analyze_sample(data, "sample.exe", rules_text=b'include "external.yar"')
 
@@ -795,7 +857,12 @@ def test_report_prioritizes_memory_by_plugin_and_correlates_without_mixing_indic
     assert "10.0.2.4" not in ttp and "T1046" in ttp and "T1027.002" in ttp
 
 
-def test_streamlit_case_chat_retains_focus_and_can_clear():
+@pytest.fixture
+def blue_sessions(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.ui.dfir._BLUE_SESSIONS_PATH", tmp_path / "sessions.json")
+
+
+def test_streamlit_case_chat_retains_focus_and_can_clear(blue_sessions):
     path = Path(__file__).resolve().parents[1] / "src" / "ui" / "app.py"
     app = AppTest.from_file(str(path), default_timeout=20).run()
     app.session_state["dfir_sources"] = (
@@ -809,8 +876,54 @@ def test_streamlit_case_chat_retains_focus_and_can_clear():
     assert "dfir_sources" not in app.session_state
 
 
+_LISTENING_QUESTION = (
+    "The newly planted shell calls back to the attacker over an uncommon but firewall-friendly port. "
+    "Which listening port did the attacker use for the reverse shell?"
+)
+
+
+def test_listening_port_prioritizes_capture_and_distinguishes_missing_evidence():
+    capture = EvidenceBuilder("network", "traffic.pcapng", b"test")
+    ram = _memory("netscan", [{"PID": 12, "Owner": "test.exe", "ForeignPort": 443}])
+    for case in [(), (ram,)]:
+        assert "No hay una captura de red activa" in answer_case(case, _LISTENING_QUESTION).text
+    assert "No observable en traffic.pcapng" in answer_case((capture.finish(),), _LISTENING_QUESTION).text
+    capture.add("callback_port", "9443", "paquetes 83 (SYN) y 86 (datos TCP)", certainty="inferred")
+    for question in (_LISTENING_QUESTION, "¿Qué puerto de escucha usó el atacante para la shell inversa?"):
+        assert memory_plugins_for_question(question, "auto") == ()
+        answer = answer_case((ram, capture.finish()), question, focus_pid="12")
+        assert answer.text.startswith("9443\n") and "83 (SYN)" in answer.text
+        assert "netscan" not in answer.text
+    assert "netscan" in memory_plugins_for_question("Puerto de escucha según windows.netscan", "field")
+
+
+def test_streamlit_network_follows_chat_and_history_alone_has_no_packets(blue_sessions, monkeypatch):
+    monkeypatch.setattr("src.ui.dfir.LLMClient", lambda *args, **kwargs: None)
+    script = "from src.ui.dfir import show_dfir_case\nshow_dfir_case()"
+    app = AppTest.from_string(script, default_timeout=15).run()
+    first = app.session_state["dfir_active_session_id"]
+    network = EvidenceBuilder("network", "fixture.pcapng", b"test")
+    network.add("callback_port", "9443", "paquete 130", certainty="inferred")
+    app.session_state["dfir_sources"] = (network.finish(),)
+    app.chat_input(key="dfir_question").set_value(_LISTENING_QUESTION).run()
+    assert app.session_state["dfir_history"][-1][1].text.startswith("9443\n")
+    app.button(key="dfir_new_chat").click().run()
+    assert not app.exception and "dfir_sources" not in app.session_state
+    app.selectbox(key="dfir_session_selector").set_value(first).run()
+    assert not app.exception and app.session_state["dfir_sources"] == (network.finish(),)
+    app.chat_input(key="dfir_question").set_value(_LISTENING_QUESTION).run()
+    assert app.session_state["dfir_history"][-1][1].text.startswith("9443\n")
+    restored = AppTest.from_string(script, default_timeout=15).run()
+    restored.selectbox(key="dfir_session_selector").set_value(first).run()
+    assert not restored.exception and any("Solo está disponible el historial" in w.value for w in restored.warning)
+    restored.chat_input(key="dfir_question").set_value(_LISTENING_QUESTION).run()
+    assert "No hay una captura de red activa" in restored.session_state["dfir_history"][-1][1].text
+    app.button(key="dfir_del_chat").click().run()
+    assert not app.exception and "dfir_sources" not in app.session_state
+
+
 @pytest.mark.parametrize("sources", [("network",), ("sample",), ("memory",), ("network", "sample", "memory")])
-def test_streamlit_active_case_report_download_and_preview(sources, monkeypatch):
+def test_streamlit_active_case_report_download_and_preview(sources, monkeypatch, blue_sessions):
     names = {"network": "capture.pcapng", "sample": "sample.exe", "memory": "dump.mem"}
     case = []
     for source in sources:
@@ -987,7 +1100,7 @@ def test_smb_payload_is_fingerprinted_and_ack_requires_matching_message():
     assert sha256(body).hexdigest() in result and "metadata-only-test" not in result
 
 
-def test_streamlit_registers_local_dump_and_runs_only_requested_plugin(tmp_path, monkeypatch):
+def test_streamlit_registers_local_dump_and_runs_only_requested_plugin(tmp_path, monkeypatch, blue_sessions):
     image = tmp_path / "fixture.mem"
     image.write_bytes(b"fixture")
     monkeypatch.setenv("DFIR_LOCAL_ROOT", str(tmp_path))
@@ -1018,7 +1131,7 @@ def test_streamlit_registers_local_dump_and_runs_only_requested_plugin(tmp_path,
     assert not app.exception and calls == [("info",), ("netscan",), report_plugins]
 
 
-def test_streamlit_keeps_memory_diagnostic_in_download_with_zero_observations(tmp_path, monkeypatch):
+def test_streamlit_keeps_memory_diagnostic_in_download_with_zero_observations(tmp_path, monkeypatch, blue_sessions):
     image = tmp_path / "fixture.mem"
     image.write_bytes(b"fixture")
     monkeypatch.setenv("DFIR_LOCAL_ROOT", str(tmp_path))
@@ -1042,3 +1155,9 @@ def test_streamlit_keeps_memory_diagnostic_in_download_with_zero_observations(tm
     app.button(key="dfir_prepare_report").click().run()
     assert note in downloads["dfir_active_report"]
     assert not app.session_state["dfir_sources"][0].observations
+    monkeypatch.setattr("src.ui.dfir.analyze_memory_dump", lambda dump, **kwargs: dump.evidence(
+        (Observation("kernel_base", "0x1234", "windows.info, fila 1"),)
+    ))
+    app.button(key="dfir_retry_memory").click().run()
+    assert not app.exception and not app.warning
+    assert "0x1234" in downloads["dfir_active_report"] and note not in downloads["dfir_active_report"]

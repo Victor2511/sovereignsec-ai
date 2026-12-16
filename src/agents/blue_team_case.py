@@ -76,6 +76,14 @@ _API_REQUEST = re.compile(r"\b(?:apis?|importaciones|imports|capacidades|capabil
 _PE_FIELDS = re.compile(r"\b(?:seccion(?:es)?|entropia(?:s)?|entry[ -]point|punto de entrada|rva)\b")
 _COMPARE = re.compile(r"\b(?:compar\w*|contrasta\w*|diferen\w*|cambia\w*|cambios?|versus|vs|frente a|antes y despues)\b")
 _UNPACKED = re.compile(r"\b(?:desempa[qc]\w*|descompri\w*|copia derivada|unpack\w*)\b")
+_C2_REQUEST = re.compile(r"\b(?:c2|c&c|(?:comando|mando) y control|command[ -]and[ -]control|beaconing)\b")
+_PERSISTENCE_PATH = re.compile(
+    r"(?=.*\b(?:persistence|persistencia|implant\w*|startup|servicio|service)\b)"
+    r"(?=.*\b(?:ruta|path|ubicacion)\b)"
+)
+_SHELL_PROCESS = re.compile(
+    r"(?=.*\b(?:reverse shell|shell inversa)\b)(?=.*\b(?:procesos?|process(?:es)?|pid)\b)"
+)
 _MEMORY_ROUTES = (
     (r"\b(?:cmdline|comandos?|argumentos)\b", {"command_line"}, "cmdline"),
     (r"\b(?:filescan|ejecutables?|archivos?|carpetas?|rutas?)\b", {"disk_path", "service_path"}, "filescan"),
@@ -407,14 +415,34 @@ def _review_kind(query):
         return "physical_process"
     if re.search(r"hidden|ocult|desvinculad|unlinked|dkom", query):
         return "hidden_path" if re.search(r"path|ruta", query) else "hidden_process"
-    if re.search(r"which malware|what malware|que malware|familia|malware family", query):
+    if re.search(r"\b(?:which malware|what malware|que malware|familia|malware family)\b", query):
         return "memory_family"
     return None
+
+
+def _asks_callback_port(query: str) -> bool:
+    return bool(
+        re.search(r"\b(?:puertos?|ports?)\b", query)
+        and re.search(r"\b(?:escucha|retorno|reverse shell|shell inversa|listening|callback|calls? back)\b", query)
+        and "memory" not in _known_sources(query)
+        and not re.search(r"\b(?:pid|ppid|memory|dump|sockets?|proceso|process)\b", query)
+    )
 
 
 def memory_plugins_for_question(question: str, mode: CaseMode) -> tuple[str, ...]:
     query = _fold(question)
     report = mode == "report" or (mode == "auto" and _REPORT.search(query))
+    if not report and _asks_callback_port(query):
+        return ()
+    if not report and _SHELL_PROCESS.match(query) and not re.search(r"\b(?:puerto|port|cmdline|pslist)\b", query):
+        return ("netscan", "pstree")
+    if not report and _PERSISTENCE_PATH.match(query) and not re.search(r"\b(?:filescan|cmdline|pslist)\b", query):
+        return ("pstree", "svcscan")
+    if not report and not re.search(r"\b(?:memory|memoria|volcado|dump|vmem|mem)\b", query):
+        if _C2_REQUEST.search(query) and re.search(r"\b(?:fqdn|dominio|domain)\b", query):
+            return ()
+        if re.search(r"\b(?:family|familia)\b", query) and re.search(r"\b(?:hash|sandbox|payload|muestra|sample)\b", query):
+            return ()
     if not report and (kind := _review_kind(query)):
         return ("info",) if kind in {"memory_profile", "kdbg"} else ("process_review",)
     if not report and _known_sources(query) == {"network"} and not re.search(r"\b(?:pid|process|proceso)\b", query):
@@ -437,6 +465,66 @@ def memory_plugins_for_question(question: str, mode: CaseMode) -> tuple[str, ...
     if not relevant and re.search(r"\b(?:info|memoria|memdump|volcado|mem)\b", query):
         return ("info",)
     return tuple(dict.fromkeys(relevant))
+
+
+def _linked_process_answer(case, intent):
+    """Preserve snapshot and row identity when joining a child, its parent and a socket."""
+    path_request = _PERSISTENCE_PATH.match(intent)
+    shell_request = _SHELL_PROCESS.match(intent)
+    if not (path_request or shell_request) or re.search(r"\b(?:pid\s*[:=]?\s*\d+|puertos?|ports?)\b", intent):
+        return None
+    samples = {_basename(item.name) for item in case if item.source == "sample"}
+    callbacks = {f.value: (item, f) for item, f in _all(case) if f.kind == "callback_peer"}
+    candidates = []
+    for item in case:
+        if item.source != "memory":
+            continue
+        rows = {}
+        for fact in item.observations:
+            if fact.pid:
+                rows.setdefault((fact.pid, fact.reference), {})[fact.kind] = fact
+        owners = {}
+        for (pid, _), row in rows.items():
+            if "network_process" in row and "socket_peer" in row:
+                owners.setdefault(pid, []).append((row["network_process"], row["socket_peer"]))
+        for (pid, _), row in rows.items():
+            path, parent = row.get("disk_path"), row.get("ppid")
+            if not path or not parent or not re.match(r"(?i)^[a-z]:\\.+\.exe$", path.value):
+                continue
+            named = _basename(path.value) in samples
+            startup = bool(re.search(r"\\startup\\", path.value, re.I))
+            if path_request and not shell_request and (startup or named):
+                detail = f"{path.value}\nObservado · {_reference(item, path)} · PPID {parent.value}"
+                if startup:
+                    detail += "\nRuta de inicio automático compatible con persistencia. No demuestra una escritura."
+                candidates.append(((startup, named), detail, pid))
+            elif shell_request:
+                for owner, peer in owners.get(parent.value, ()):
+                    callback = callbacks.get(peer.value)
+                    if not (callback or startup or named):
+                        continue
+                    detail = (f"{owner.value} (PID {owner.pid}) · {peer.value}\n"
+                              f"Socket observado · {_reference(item, peer)}\n"
+                              f"Proceso hijo · {path.value} · PPID {parent.value} · {_reference(item, path)}")
+                    if callback:
+                        detail += f"\nMismo destino y puerto de retorno · {_reference(*callback)}"
+                    candidates.append(((bool(callback), startup, named), detail, owner.pid))
+    if not candidates:
+        if shell_request and re.search(r"\b(?:spawn\w*|lanza\w*|inicia\w*|engendra\w*|proceso hijo)\b", intent):
+            diagnostics = [note for item in case for note in memory_diagnostics(item)]
+            return CaseAnswer("\n".join([
+                "No se pudo vincular el proceso padre con una conexión y un hijo en el mismo volcado.",
+                "Contrasta PID y PPID de windows.pstree con el propietario y destino de windows.netscan.",
+                *diagnostics[:3],
+            ]), "field")
+        return None
+    best = max(score for score, _, _ in candidates)
+    hits = [(detail, pid) for score, detail, pid in candidates if score == best]
+    lines = list(dict.fromkeys(detail for detail, _ in hits))[:5]
+    if shell_request:
+        lines.append("Inferido por correlación. La función de shell inversa queda sin confirmar.")
+    pids = {pid for _, pid in hits}
+    return CaseAnswer("\n\n".join(lines), "field", pids.pop() if len(pids) == 1 else None)
 
 
 def _memory_field(case, query: str, focus_pid: str | None) -> CaseAnswer | None:
@@ -701,7 +789,7 @@ def _network_artifact_answer(case, intent, filenames, focus_pid):
     if digest and re.search(r"\b(?:ejecutables?|binarios?|segunda etapa|carga secundaria|pe)\b", intent):
         payload = True
     if not (pe_time or ip or url or digest or dropped or lolbin) and (
-        re.search(r"\b(?:c2|familia|family|beaconing)\b", intent) or _VERDICT_REQUEST.search(intent)
+        _C2_REQUEST.search(intent) or re.search(r"\b(?:familia|family)\b", intent) or _VERDICT_REQUEST.search(intent)
     ):
         return None
     if ip and not url and re.search(r"\b(?:barrido|escaneo|reconocimiento)\b", intent):
@@ -1057,6 +1145,29 @@ def _answer_case(
                 detail = "\n".join(results) or "Sin coincidencias verificables en los miembros inspeccionados."
                 return CaseAnswer(ENDPOINT_LABELS[kind] + "\n" + detail, "field", focus_pid)
     intent = _FILE.sub(" ", query)
+    artifact_keys = [_basename(name[:-4] + ".aspx" if name.lower().endswith(".apx") else name)
+                     for name in artifacts]
+    if _asks_callback_port(query):
+        captures = tuple(item for item in case if item.source == "network")
+        if not captures:
+            return CaseAnswer(
+                "No hay una captura de red activa en esta consulta. Incorpora el archivo .pcap o .pcapng "
+                "en Evidencias del caso → Red. El historial por sí solo no contiene los paquetes.",
+                "field", focus_pid,
+            )
+        rows = [(item, fact) for item, fact in _all(captures) if fact.kind in {"callback_port", "reverse_port"}
+                and (not artifact_keys or any(f"solicitó {name};" in fact.reference.casefold() for name in artifact_keys))]
+        if rows:
+            return CaseAnswer("\n\n".join(
+                f"{fact.value}\nInferido por correlación del SYN y el tráfico posterior · {_reference(item, fact)}"
+                for item, fact in rows[:6]
+            ), "field", focus_pid)
+        names = ", ".join(item.name for item in captures)
+        return CaseAnswer(f"No observable en {names}. No se correlacionó un puerto de retorno con lo solicitado.",
+                          "field", focus_pid)
+    if any(item.source == "memory" for item in case):
+        if linked := _linked_process_answer(case, intent):
+            return linked
     if network_answer := _network_evidence_answer(case, intent, focus_pid):
         return network_answer
     known_sources = _known_sources(query)
@@ -1077,30 +1188,16 @@ def _answer_case(
     ) or not any(item.source == "network" for item in case)):
         if malware_answer := _malware_field(case, intent, focus_pid):
             return malware_answer
-    artifact_keys = [_basename(name[:-4] + ".aspx" if name.lower().endswith(".apx") else name)
-                     for name in artifacts]
     if re.search(r"\b(?:ruido|linea base|trafico (?:normal|rutinario)|baseline)\b", intent):
         return CaseAnswer(_network_comparison(case), "field", focus_pid)
     if re.search(r"\b(?:unc|tree connect)\b", intent) and re.search(r"\b(?:smb2|archivos?|antes)\b", intent):
         return CaseAnswer(_smb_inventory(case, artifact_keys, "antes" in intent), "field", focus_pid)
-    if re.search(r"\b(?:puertos?|ports?)\b", intent) and re.search(
-        r"\b(?:escucha|retorno|reverse shell|shell inversa|listening|callback)\b", intent,
-    ):
-        rows = [(item, fact) for item, fact in _all(case) if fact.kind in {"callback_port", "reverse_port"}
-                and (not artifact_keys or any(f"solicitó {name};" in fact.reference.casefold() for name in artifact_keys))]
-        if rows:
-            return CaseAnswer("\n\n".join(
-                f"{fact.value}\nInferido por correlación del SYN y el tráfico posterior · {_reference(item, fact)}"
-                for item, fact in rows[:6]
-            ), "field", focus_pid)
-        return CaseAnswer("No observable en la evidencia actual: no se correlacionó un puerto de retorno con lo solicitado.",
-                          "field", focus_pid)
     if forensic_answer := _network_artifact_answer(case, intent, filenames, focus_pid):
         return forensic_answer
     if artifact_keys and re.search(r"\b(?:transferen\w*|ejecuci\w*|ejecuto|escritur\w*|escribio)\b", intent):
         return CaseAnswer(_transfer_status(case, artifact_keys), "field", focus_pid)
     samples = tuple(item for item in case if item.source == "sample")
-    wants_c2 = bool(re.search(r"\b(?:c2|c&c|comando y control|beaconing)\b", intent))
+    wants_c2 = bool(_C2_REQUEST.search(intent))
     wants_family = bool(re.search(r"\b(?:familia|family|atribucion)\b", intent))
     wants_verdict = bool(_VERDICT_REQUEST.search(intent))
     wants_strings = bool(re.search(r"\b(?:strings|cadenas|registro|mutex(?:es)?)\b", intent))
@@ -1146,11 +1243,18 @@ def _answer_case(
             sources_for_c2 = tuple(item for item in full_case if item.source != "sample" or item in samples)
             matches = [(value, sources) for group, value, sources in _overlaps(sources_for_c2)
                        if group == "dominio" and {"network", "sample"} <= sources.keys() and not _baseline(value)]
+        intel = [(item, f) for item, f in _all(samples) if f.kind == "sample_c2_intel"] if wants_c2 else []
+        for item, indicator in intel[:6]:
+            lines.append(f"FQDN de C2: {indicator.value} · Inferido por inteligencia externa · {_reference(item, indicator)}")
+            for origin, fact in _all(full_case):
+                if fact.kind == "memory_domain_literal" and fact.value == indicator.value:
+                    lines.append(f"Cadena observada en memoria · {_reference(origin, fact)}")
+            lines.append("La atribución externa y las cadenas por sí solas no demuestran una conexión del equipo.")
         if wants_c2 and matches:
             for value, sources in matches[:3]:
                 refs = " | ".join(_reference(item, fact) for item, fact in sources.values())
                 lines.append(f"FQDN de C2: {value} es un candidato correlacionado. Su función de C2 no está verificada. · {refs}")
-        elif wants_c2:
+        elif wants_c2 and not intel:
             lines.append("FQDN de C2: no observable en la evidencia actual. Falta vincular un dominio con una sesión y la muestra o proceso.")
         families = [(item, fact) for item, fact in _all(case) if fact.kind == "malware_family"]
         if wants_family and families:
@@ -1162,7 +1266,7 @@ def _answer_case(
             lines.append(_sample_yara(samples))
         if details_query and not structure and (wants_strings or wants_runtime) and samples:
             lines.append(_sample_strings(samples, runtime_only=not wants_strings))
-        if (wants_c2 and not matches) or (wants_family and not families):
+        if (wants_c2 and not matches and not intel) or (wants_family and not families):
             lines.append(_next_attribution(case))
         if details:
             lines.append("Evidencia estática\n" + details)
@@ -1627,6 +1731,8 @@ def render_case_report(case: tuple[CaseEvidence, ...]) -> str:
         "mail_sender_address": "Dirección declarada en From",
         "sample_member": "Miembro recuperado", "sample_embedded_sha256": "SHA-256 de carga recuperada",
         "malware_family": "Familia candidata", "sample_actor": "Actor según inteligencia externa",
+        "sample_c2_intel": "FQDN de C2 según inteligencia externa",
+        "memory_domain_literal": "Cadena en memoria sin conexión confirmada",
         "sample_first_written": "Primera escritura según inteligencia externa",
         "sample_account": "Cuenta candidata",
         "sample_task": "Nombre o plantilla de tarea", "sample_console_string": "Texto estático de consola",

@@ -2,12 +2,13 @@
 
 import csv
 import json
+import mmap
 import os
 import re
 import hashlib
 import subprocess
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from ipaddress import ip_address
 from itertools import chain
@@ -277,6 +278,48 @@ def register_memory_dump(path: str | Path, *, root: Path | None = None) -> Memor
     return MemoryDump(path, clean_text(AegisDoc(), path.name), digest, stat.st_size, stat.st_mtime_ns)
 
 
+def _domain_hits(data, domains):
+    # Exact literals only. Never collect neighbouring strings from the dump.
+    for domain in domains:
+        for encoding, width in (("utf-16-le", 2), ("ascii", 1)):
+            needle = domain.encode(encoding)
+            start = 0
+            while (offset := data.find(needle, start)) >= 0:
+                end = offset + len(needle)
+                edges = (data[max(0, offset-width):offset], data[end:end+width])
+                if not any(re.fullmatch(r"[a-zA-Z0-9_.-]", b.decode(encoding, "ignore")) for b in edges):
+                    yield Observation("memory_domain_literal", domain, f"Literal {encoding} · offset {offset:#x}")
+                    break
+                start = end
+            else:
+                continue
+            break
+
+
+def correlate_memory_domains(case, dump: MemoryDump | bytes):
+    """Check a bounded set of hash-linked indicators in the matching memory image."""
+    domains = list(dict.fromkeys(f.value for item in case if item.source == "sample"
+                                 for f in item.observations if f.kind == "sample_c2_intel"))[:8]
+    if not domains:
+        return case
+    digest = dump.sha256 if isinstance(dump, MemoryDump) else hashlib.sha256(dump).hexdigest()
+    source = next((item for item in case if item.disk_backed and item.source == "memory"
+                   and item.sha256 == digest), None)
+    if not source:
+        return case
+    if isinstance(dump, MemoryDump):
+        with dump.path.open("rb") as stream:
+            stat = os.fstat(stream.fileno())
+            if (stat.st_size, stat.st_mtime_ns) != (dump.size, dump.modified):
+                raise ForensicInputError("El volcado cambió. Vuelve a incorporarlo al caso.")
+            with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                hits = tuple(_domain_hits(data, domains))
+    else:
+        hits = tuple(_domain_hits(dump, domains))
+    updated = replace(source, observations=tuple(dict.fromkeys((*source.observations, *hits))))
+    return tuple(updated if item is source else item for item in case)
+
+
 def analyze_memory_dump(
     path: Path | MemoryDump, *, symbols: Path | None = None, plugins: tuple[str, ...] = INITIAL_DUMP_PLUGINS,
     cache_dir: Path | None = None, progress=None, tool_progress=None, timeout: int | None = None,
@@ -306,6 +349,14 @@ def analyze_memory_dump(
     cache_dir = cache_dir if cache_dir is not None else PROJECT_ROOT / "data" / "dfir_cache"
     identity = hashlib.sha256(f"v3|{symbols}|{command}".encode()).hexdigest()[:16]
     with tempfile.TemporaryDirectory(prefix="sovereignsec-memory-") as scratch:
+        # Keep the offline symbol index between questions. Rebuilding thousands
+        # of Windows symbol entries for every plugin can exhaust its timeout.
+        index = cache_dir / f"volatility-symbols-{identity}"
+        try:
+            index.mkdir(parents=True, exist_ok=True)
+            index_path = backend_path(command, index.resolve())
+        except (OSError, ValueError):
+            index_path = backend_path(command, Path(scratch))
         config = Path(scratch) / "vol.json"
         config.write_text("{}", encoding="utf-8")
         for plugin in dict.fromkeys(plugins):
@@ -331,7 +382,7 @@ def analyze_memory_dump(
             context = f"{entry} · {backend}"
             try:
                 bounded, host_timeout = bounded_command(command, timeout)
-                argv = [*bounded, "--offline", "--parallelism", "off", "--cache-path", backend_path(command, Path(scratch)),
+                argv = [*bounded, "--offline", "--parallelism", "off", "--cache-path", index_path,
                         "-c", backend_path(command, config), "-q", "-r", "json", "-f", backend_path(command, dump.path)]
                 if symbols is not None:
                     argv.extend(["-s", backend_path(command, symbols)])

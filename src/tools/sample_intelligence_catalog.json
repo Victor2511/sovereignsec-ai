@@ -1,5 +1,15 @@
 [
   {
+    "hash": "c25a6673a24d169de1bb399d226c12cdc666e0fa534149fc9fa7896ee61d406f",
+    "source": "https://any.run/report/c25a6673a24d169de1bb399d226c12cdc666e0fa534149fc9fa7896ee61d406f/b98396e1-845e-4aa9-939e-52db411dfee7",
+    "family": "AgentTesla"
+  },
+  {
+    "hash": "c25a6673a24d169de1bb399d226c12cdc666e0fa534149fc9fa7896ee61d406f",
+    "source": "https://zakaria-elomari.github.io/posts/cyberdefenders-lockdown-endpoint-forensics/",
+    "c2_domains": ["cp8nl.hyperhost.ua"]
+  },
+  {
     "hash": "579fd8a0385482fb4c789561a30b09f25671e86422f40ef5cca2036b28f99648",
     "source": "https://research.checkpoint.com/2017/bad-rabbit-full-research-investigation/",
     "family": "Bad Rabbit",

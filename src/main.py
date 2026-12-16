@@ -21,7 +21,8 @@ from src.runtime.profile_manager import load_profile
 from src.tools.endpoint_image import analyze_endpoint_image
 from src.tools.capture_forensics import analyze_capture
 from src.tools.memory_forensics import (
-    DEFAULT_DUMP_PLUGINS, MEMORY_PLUGINS, analyze_memory_dump, parse_volatility, resolve_local_path,
+    DEFAULT_DUMP_PLUGINS, MEMORY_PLUGINS, analyze_memory_dump, correlate_memory_domains,
+    parse_volatility, register_memory_dump, resolve_local_path,
 )
 from src.tools.pcap_ingestor import CAPTURE_SUFFIXES, ForensicInputError, LOG_SUFFIXES, MAX_EVIDENCE_BYTES, read_network_evidence
 from src.tools.reverse_exports import MAX_REVERSE_EXPORT_BYTES
@@ -47,9 +48,10 @@ def _dfir(options) -> int:
             _read_file(path), path.name, stream_bytes=int(options.stream_mib * 1024 * 1024), progress=progress,
         ))
     if options.memory_dump:
+        dump = register_memory_dump(options.memory_dump)
         plugins = tuple(options.memory_plugin or memory_plugins_for_question(question, options.mode) or DEFAULT_DUMP_PLUGINS)
         case = add_case_evidence(case, analyze_memory_dump(
-            options.memory_dump, symbols=options.memory_symbols, plugins=plugins, timeout=options.memory_timeout,
+            dump, symbols=options.memory_symbols, plugins=plugins, timeout=options.memory_timeout,
             progress=lambda plugin: progress(f"Volatility · windows.{plugin}"), tool_progress=progress,
         ))
     for spec in options.volatility:
@@ -74,6 +76,8 @@ def _dfir(options) -> int:
             zip_password=getpass.getpass("Contraseña del ZIP: ") if options.zip_password else None,
             intelligence=_read_file(resolve_local_path(options.sample_intel), 256 * 1024) if options.sample_intel else None,
         ))
+    if options.memory_dump:
+        case = correlate_memory_domains(case, dump)
     if not case:
         raise ForensicInputError("Aporta una captura, una exportación de memoria o una muestra.")
     print(answer_case(case, question, mode=options.mode).text.rstrip())
