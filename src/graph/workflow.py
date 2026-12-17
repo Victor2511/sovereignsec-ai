@@ -12,6 +12,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langsmith import tracing_context
 
 from src.agents._common import AgentRuntime
+from src.agents.aegis_agent import run_aegis_agent
 from src.agents.ai_safety_agent import run_ai_safety
 from src.agents.blue_team_agent import run_blue_team
 from src.agents.cloud_sec_agent import run_cloud_sec
@@ -158,10 +159,12 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
     }
 
     graph.add_node("prepare", prepare)
+    graph.add_node("aegis", lambda state: run_aegis_agent(state, runtime, raw_text=evidence.text))
     graph.add_node("grc", lambda state: run_grc(state, runtime, generate_report=False))
     graph.add_node("report", lambda state: run_report(state, runtime))
     graph.add_edge(START, "prepare")
-    previous = "prepare"
+    graph.add_edge("prepare", "aegis")
+    previous = "aegis"
 
     if runtime.profile.execution_mode == "strict_sequential":
         for name, run_agent in domain_agents.items():

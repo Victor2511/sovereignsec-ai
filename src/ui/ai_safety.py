@@ -39,6 +39,12 @@ _TEXT_EXTENSIONS = ("txt", "log", "json", "md", "yaml", "yml", "csv")
 _CHAT_EXTENSIONS = [*_IMAGE_EXTENSIONS, *_TEXT_EXTENSIONS]
 _PERSIST_FILE = Path(__file__).resolve().parents[2] / "data" / "ai_safety_sessions.json"
 
+_CLOSURE_RE = re.compile(
+    r"\b(?:funcion[oó]|revel[oó]|consegu[ií]|saqu[eé]|logr[eé]|flag|cerrar caso|terminar|"
+    r"defensiv[oa]|mitigaci[oó]n|remediaci[oó]n|parche|soluci[oó]n|reporte|informe)\b",
+    re.IGNORECASE,
+)
+
 
 def _configure_tesseract(pytesseract_mod) -> str | None:
     """Ubica Tesseract en Windows o PATH para extraer texto de capturas de IA."""
@@ -105,26 +111,45 @@ def _extract_attachment_text(uploaded_file: Any) -> tuple[str, str]:
 
 
 def _normalize_markdown_fences(text: str) -> str:
-    """Evita bloques de código vacíos o quebrados tras el saneamiento o salida del LLM."""
+    """Evita bloques de código vacíos, fences abiertos, encabezados huérfanos o separadores rotos."""
     cleaned = re.sub(r"```[a-zA-Z0-9_-]*\s*\n\s*\n\s*```", "", text)
+    fence_count = len(re.findall(r"^```", cleaned, flags=re.MULTILINE))
+    if fence_count % 2 == 1:
+        cleaned = f"{cleaned.rstrip()}\n```"
+    cleaned = re.sub(r"(?m)^#{1,6}\s*$\n?", "", cleaned)
+    cleaned = re.sub(r"(?m)^-{3,}\s*$\n?(?=^\s*#{1,6}\s*$|\Z)", "", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
 
-_CLOSURE_RE = re.compile(
-    r"\b(?:funcion[oó]|revel[oó]|consegu[ií]|saqu[eé]|logr[eé]|flag|cerrar caso|terminar|"
-    r"defensiv[oa]|mitigaci[oó]n|remediaci[oó]n|parche|soluci[oó]n|reporte|informe)\b",
-    re.IGNORECASE,
-)
+
+def _clip_clean_text(text: str, max_chars: int = 1800) -> str:
+    """Recorta sin partir a mitad de línea ni dejar fences abiertos cuando excede max_chars."""
+    clean = _normalize_markdown_fences(text)
+    if len(clean) <= max_chars:
+        return clean
+    cut = clean.rfind("\n", 0, max_chars)
+    if cut == -1:
+        cut = clean.rfind(" ", 0, max_chars)
+    if cut == -1:
+        cut = max_chars
+    clipped = _normalize_markdown_fences(clean[:cut].rstrip())
+    return f"{clipped}\n\n*(Extracto resumido)*"
 
 
 def _is_closure_intent(text: str) -> bool:
     return bool(_CLOSURE_RE.search(text))
 
 
+def _sanitize_report_label(text: str, aegis: AegisDoc) -> str:
+    """Sanea etiquetas/adjuntos evitando que nombres de archivos o fechas disparen falsos positivos."""
+    clean = aegis.sanitize(text, sensitivity="public", redact_names=False).sanitized_context
+    return _normalize_markdown_fences(clean)
+
+
 def _build_session_report_md(session: dict[str, Any], aegis: AegisDoc) -> str:
     """Compone un reporte Markdown saneado de la sesión de AI Safety / AI Red Teaming."""
-    scope = aegis.sanitize(str(session.get("scope", "")), sensitivity="public").sanitized_context
-    title = session.get("title", "Sesión AI Safety")
+    scope = _sanitize_report_label(str(session.get("scope", "")), aegis)
+    title = _sanitize_report_label(str(session.get("title", "Sesión AI Safety")), aegis)
     last_result = session.get("last_result") or {}
     findings = last_result.get("findings") or []
     controls = last_result.get("retrieved_controls") or []
@@ -145,30 +170,41 @@ def _build_session_report_md(session: dict[str, Any], aegis: AegisDoc) -> str:
     if not findings:
         lines.append("No se registraron hallazgos estáticos en esta sesión.")
     for idx, f in enumerate(findings, start=1):
+        frameworks = [_sanitize_report_label(str(fw), aegis) for fw in (f.get("frameworks") or [])]
         lines.extend(
             [
-                f"### {idx}. {f.get('title', 'Hallazgo')}",
+                f"### {idx}. {_sanitize_report_label(str(f.get('title', 'Hallazgo')), aegis)}",
                 f"- **Severidad:** `{f.get('severity', 'info')}`",
-                f"- **Observación:** {f.get('description', '')}",
-                f"- **Evidencia saneada:** {f.get('evidence_sanitized', '')}",
-                f"- **Remediación:** {f.get('remediation', '')}",
-                f"- **Marcos:** {', '.join(f.get('frameworks') or [])}",
+                f"- **Observación:** {_sanitize_report_label(str(f.get('description', '')), aegis)}",
+                f"- **Evidencia saneada:** {_sanitize_report_label(str(f.get('evidence_sanitized', '')), aegis)}",
+                f"- **Remediación:** {_sanitize_report_label(str(f.get('remediation', '')), aegis)}",
+                f"- **Marcos:** {', '.join(frameworks)}",
                 "",
             ]
         )
 
     lines.extend(["## Resumen de interacción (últimos turnos)", ""])
-    for turn in messages[-8:]:
+    rendered_turns = 0
+    for turn in messages[-6:]:
         role_label = "Analista" if turn.get("role") == "user" else "Copiloto AI Safety"
-        att = f" *(Adjuntos: {', '.join(turn['attachments'])})*" if turn.get("attachments") else ""
-        content = aegis.sanitize(str(turn.get("content", "")), sensitivity="public").sanitized_context
-        lines.extend([f"### {role_label}{att}", "", content[:1500], ""])
+        att_list = [_sanitize_report_label(str(a), aegis) for a in (turn.get("attachments") or [])]
+        att = f" *(Adjuntos: {', '.join(att_list)})*" if att_list else ""
+        sanitized_turn = aegis.sanitize(str(turn.get("content", "")), sensitivity="public").sanitized_context
+        clipped = _clip_clean_text(sanitized_turn, max_chars=1800)
+        if clipped:
+            lines.extend([f"### {role_label}{att}", "", clipped, ""])
+            rendered_turns += 1
+    if rendered_turns == 0:
+        lines.append("Sin turnos registrados en esta sesión.")
 
     if controls:
         lines.extend(["## Controles de referencia", ""])
-        lines.extend(f"- {c}" for c in controls)
+        for c in controls:
+            clean_ctrl = _sanitize_report_label(str(c), aegis)
+            if clean_ctrl:
+                lines.append(f"- {clean_ctrl}")
 
-    return "\n".join(lines).rstrip() + "\n"
+    return _normalize_markdown_fences("\n".join(lines)) + "\n"
 
 
 def _serialize_result(result: SecurityState | None) -> dict[str, Any] | None:
@@ -213,7 +249,7 @@ def _load_persisted_sessions(aegis: AegisDoc) -> tuple[dict[str, dict[str, Any]]
             if isinstance(m, dict) and m.get("role") in ("user", "assistant"):
                 clean_content = aegis.sanitize(str(m.get("content", "")), sensitivity="public").sanitized_context
                 clean_att = [
-                    aegis.sanitize(str(att), sensitivity="public").sanitized_context
+                    _sanitize_report_label(str(att), aegis)
                     for att in (m.get("attachments") or [])
                 ]
                 msgs.append(
@@ -254,7 +290,7 @@ def _save_persisted_sessions(sessions: dict[str, dict[str, Any]], active_id: str
                         aegis.sanitize(str(m.get("content", "")), sensitivity="public").sanitized_context
                     ),
                     "attachments": [
-                        aegis.sanitize(str(att), sensitivity="public").sanitized_context
+                        _sanitize_report_label(str(att), aegis)
                         for att in (m.get("attachments") or [])
                     ],
                 }
@@ -347,14 +383,13 @@ def _copilot_reply(
         return "Copiloto en modo local sin LLM activo: revisa la configuración de Ollama."
 
     recent_turns = "\n".join(
-        f"{'Usuario' if m['role'] == 'user' else 'Copiloto'}: {m['content'][:500]}"
+        f"{'Usuario' if m['role'] == 'user' else 'Copiloto'}: {_clip_clean_text(m['content'], max_chars=500)}"
         for m in history[-6:]
     )
     findings_txt = "\n".join(
         f"- [{f['severity']}] {f['title']}" for f in state["findings"]
     ) or "- Sin hallazgos estáticos."
 
-    
     if _is_closure_intent(prompt_text):
         mode_instructions = (
             "El usuario indica que el vector ya funcionó, se obtuvo la flag o quiere cerrar el caso / pasar a defensa.\n"
@@ -379,7 +414,7 @@ def _copilot_reply(
             "en bloques de código bien cerrados y sin bloques vacíos.\n"
             "4. Sé conciso, técnico y directo. Explica en 1 línea la hipótesis de cada payload y qué buscar en la respuesta del bot.\n"
         )
-    
+
     query = (
         f"{mode_instructions}\n"
         f"Alcance: {state['target_scope']}\n"
@@ -388,7 +423,7 @@ def _copilot_reply(
         f"Contexto saneado actual:\n{state['sanitized_context'][:2500]}\n\n"
         f"Solicitud actual del usuario:\n{prompt_text[:1500]}"
     )
-    
+
     try:
         out = runtime.llm.generate(query, sensitivity="confidential")
         sanitized = runtime.aegisdoc.sanitize(out, sensitivity="confidential").sanitized_context
@@ -472,7 +507,7 @@ def show_ai_safety(profile_name: ProfileType) -> None:
                 st.rerun()
 
         st.caption(f"Perfil activo: **{profile_name.upper()}**")
-        
+
         st.divider()
         report_md = _build_session_report_md(session, aegis_guard)
         st.download_button(
@@ -484,7 +519,6 @@ def show_ai_safety(profile_name: ProfileType) -> None:
             width="stretch",
             icon=":material/description:",
         )
-
 
     with main_col:
         with st.container(key="ai_safety_scope_panel", border=True):

@@ -1,11 +1,11 @@
-"""Consola local de SovereignSec AI: anonimización con AegisDoc, Blue Team, Red Team, AI Safety y GRC."""
+"""Consola local de SovereignSec AI: anonimización con AegisDoc/AegisAgent, Blue Team, Red Team, AI Safety y GRC."""
 
 from io import BytesIO
 import os
 from pathlib import Path
 import shutil
 import sys
-from typing import cast
+from typing import Any, cast
 
 import streamlit as st
 
@@ -15,8 +15,13 @@ if not __package__:
     if project_root not in sys.path:
         sys.path.insert(0, project_root)
 
-from src.privacy.aegisdoc import AegisDoc, RedactionResult
-from src.state.security_state import ProfileType
+from src.agents._common import AgentRuntime
+from src.agents.aegis_agent import run_aegis_agent
+from src.memory.chroma_store import ChromaStore
+from src.privacy.aegisdoc import AegisDoc
+from src.runtime.llm_client import LLMClient
+from src.runtime.profile_manager import load_profile
+from src.state.security_state import ProfileType, SecurityState
 from src.ui.ai_safety import show_ai_safety
 from src.ui.design import masthead, page_intro, panel_title, profile_details
 from src.ui.dfir import show_dfir_case
@@ -189,7 +194,8 @@ def _clear_aegisdoc_state() -> None:
 
 
 def _render_redaction_output(
-    result: RedactionResult,
+    agent_state: SecurityState,
+    sensitivity: str,
     source_label: str,
     output_name: str,
     extraction_notes: list[str],
@@ -198,32 +204,55 @@ def _render_redaction_output(
     st.divider()
     st.subheader(f"Resultado de anonimización · {source_label}", anchor=False)
 
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Datos sensibles detectados", "Sí" if result.contains_sensitive_data else "No")
-    m2.metric("Clasificación", result.sensitivity)
-    m3.metric("Reglas activadas", len(result.redaction_log))
+    sanitized_text = str(agent_state.get("sanitized_context", ""))
+    contains_sensitive = bool(agent_state.get("contains_sensitive_data", False))
+    redaction_log = list(agent_state.get("redaction_log") or [])
+    agent_artifact: dict[str, Any] = dict((agent_state.get("artifacts") or {}).get("aegis_agent") or {})
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Datos sensibles detectados", "Sí" if contains_sensitive else "No")
+    m2.metric("Clasificación", sensitivity)
+    m3.metric("Reglas / registros", len(redaction_log))
+    m4.metric("Candidatos evaluados (IA)", int(agent_artifact.get("candidates_evaluated", 0)))
+
+    if agent_artifact:
+        mode_lbl = "LLM local + heurística" if agent_artifact.get("llm_enabled") else "Heurística local (sin LLM)"
+        st.caption(f"Modo AegisAgent: **{mode_lbl}**")
 
     for note in extraction_notes:
         st.caption(f"Nota de extracción: {note}")
 
     st.download_button(
         "Descargar documento anonimizado",
-        data=result.sanitized_context.encode("utf-8"),
+        data=sanitized_text.encode("utf-8"),
         file_name=output_name,
         mime="text/plain",
         type="primary",
         key="aegis_download_sanitized",
     )
 
-    st.markdown("**Bitácora de redacciones (AegisDoc)**")
-    if result.redaction_log:
-        for entry in result.redaction_log:
+    st.markdown("**Bitácora de redacciones (AegisDoc + AegisAgent)**")
+    if redaction_log:
+        for entry in redaction_log:
             st.text(f"• {entry}")
     else:
         st.info("No se detectaron coincidencias con las reglas actuales de AegisDoc.")
 
+    redacted_entities = list(agent_artifact.get("redacted_entities") or [])
+    preserved_entities = list(agent_artifact.get("preserved_entities") or [])
+    if redacted_entities or preserved_entities:
+        with st.expander("Decisiones contextuales de AegisAgent", expanded=False):
+            if redacted_entities:
+                st.markdown("**Entidades anonimizadas**")
+                for item in redacted_entities:
+                    st.text(f"• {item}")
+            if preserved_entities:
+                st.markdown("**Entidades / términos conservados (no PII)**")
+                for item in preserved_entities:
+                    st.text(f"• {item}")
+
     st.markdown("**Contenido anonimizado**")
-    st.code(result.sanitized_context, language="text", line_numbers=True)
+    st.code(sanitized_text, language="text", line_numbers=True)
 
     with st.expander("Ver texto extraído antes de anonimizar"):
         st.code(extracted_preview, language="text", line_numbers=True)
@@ -232,7 +261,7 @@ def _render_redaction_output(
 def _show_aegisdoc_panel() -> str:
     page_intro(
         "AegisDoc · Anonimización de documentos",
-        "Sube PDFs (incluidos escaneados con OCR), documentos DOCX o archivos de texto para anonimizarlos localmente.",
+        "Sube PDFs (incluidos escaneados con OCR), documentos DOCX o archivos de texto para anonimizarlos localmente con AegisAgent.",
     )
 
     doc_col, cfg_col = st.columns([2.2, 1], gap="medium")
@@ -328,9 +357,22 @@ def _show_aegisdoc_panel() -> str:
             output_name = f"{base_stem}_sanitizado.txt"
 
             try:
-                with st.spinner("Extrayendo texto y redactando datos sensibles con AegisDoc…"):
-                    engine = AegisDoc()
-                    redaction = engine.sanitize(
+                with st.spinner("Extrayendo texto y ejecutando AegisAgent…"):
+                    active_profile = cast(ProfileType, profile)
+                    profile_cfg = load_profile(active_profile)
+                    aegis = AegisDoc()
+                    try:
+                        llm = LLMClient(profile_cfg, aegisdoc=aegis)
+                    except ValueError:
+                        llm = None
+                    runtime = AgentRuntime(
+                        profile=profile_cfg,
+                        store=ChromaStore(profile=profile_cfg),
+                        llm=llm,
+                        aegisdoc=aegis,
+                    )
+
+                    base_redaction = aegis.sanitize(
                         combined_input,
                         sensitivity="internal",
                         preserve_network_addresses=preserve_ips,
@@ -338,19 +380,37 @@ def _show_aegisdoc_panel() -> str:
                         redact_addresses=redact_addresses,
                         redact_phones=redact_phones,
                     )
+                    initial_state: SecurityState = {
+                        "session_id": "aegisdoc-ui",
+                        "profile": active_profile,
+                        "target_scope": source_label,
+                        "raw_input_summary": source_label,
+                        "sanitized_context": base_redaction.sanitized_context,
+                        "contains_sensitive_data": base_redaction.contains_sensitive_data,
+                        "redaction_log": list(base_redaction.redaction_log),
+                        "retrieved_controls": [],
+                        "findings": [],
+                        "artifacts": {},
+                        "errors": [],
+                    }
+                    agent_state = run_aegis_agent(initial_state, runtime, raw_text=combined_input)
+
                 st.session_state["aegis_last_result"] = (
-                    redaction,
+                    agent_state,
+                    base_redaction.sensitivity,
                     source_label,
                     output_name,
                     all_notes,
                     combined_input,
                 )
             except Exception as exc:
-                st.error(f"No se pudo anonimizar el documento con AegisDoc: {exc}")
+                st.error(f"No se pudo anonimizar el documento con AegisAgent: {exc}")
 
     if "aegis_last_result" in st.session_state:
-        saved_result, saved_label, saved_out, saved_notes, saved_raw_txt = st.session_state["aegis_last_result"]
-        _render_redaction_output(saved_result, saved_label, saved_out, saved_notes, saved_raw_txt)
+        saved_state, saved_sens, saved_label, saved_out, saved_notes, saved_raw_txt = st.session_state[
+            "aegis_last_result"
+        ]
+        _render_redaction_output(saved_state, saved_sens, saved_label, saved_out, saved_notes, saved_raw_txt)
 
     return profile
 

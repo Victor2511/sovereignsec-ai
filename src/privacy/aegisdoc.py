@@ -1,6 +1,7 @@
 """Clasificación heurística y redacción de texto antes de usarlo como contexto."""
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 from pathlib import Path
@@ -12,6 +13,7 @@ import yaml
 from src.state.security_state import PrivacyContext
 
 Sensitivity = Literal["public", "internal", "confidential", "forensic"]
+EntityVerifier = Callable[[str, str], bool]
 DEFAULT_POLICY = Path(__file__).resolve().parents[2] / "config" / "policies.yaml"
 
 _PATTERNS = {
@@ -79,6 +81,10 @@ _ORG_STOPWORDS = {
     "ASUNTO",
     "DESALOJO",
     "LOCAL COMERCIAL",
+    "OWASP",
+    "OWASP LLM",
+    "NIST",
+    "NIST CSF",
 }
 
 _PRIVATE_NETWORKS = tuple(
@@ -135,7 +141,12 @@ class RedactionResult:
 
 
 class AegisDoc:
-    def __init__(self, policy_path: Path = DEFAULT_POLICY) -> None:
+    def __init__(
+        self,
+        policy_path: Path = DEFAULT_POLICY,
+        *,
+        entity_verifier: EntityVerifier | None = None,
+    ) -> None:
         document = yaml.safe_load(policy_path.read_text(encoding="utf-8-sig"))
         policy = document.get("aegisdoc") if isinstance(document, dict) else None
         if not isinstance(policy, dict) or policy.get("block_external_api_on_sensitive") is not True:
@@ -163,6 +174,7 @@ class AegisDoc:
             "address": extra.get("address", "[REDACTED_ADDRESS]"),
             "person_name": extra.get("person_name", "[REDACTED_PERSON]"),
         }
+        self._entity_verifier = entity_verifier
 
     def _marker_for(self, kind: str) -> str:
         if kind == "ipv6_internal":
@@ -170,6 +182,15 @@ class AegisDoc:
         if kind in self._replacements:
             return self._replacements[kind]
         return self._extra_markers.get(kind, "[REDACTED]")
+
+    def _should_redact_entity(self, candidate: str, text: str, start: int, end: int) -> bool:
+        if self._entity_verifier is None:
+            return True
+        snippet = text[max(0, start - 80) : min(len(text), end + 80)]
+        try:
+            return bool(self._entity_verifier(candidate, snippet))
+        except Exception:
+            return True
 
     def sanitize(
         self,
@@ -210,15 +231,17 @@ class AegisDoc:
 
         if redact_addresses:
             for match in _ADDRESS_RE.finditer(text):
-                matches.append((match.start(), match.end(), "address"))
+                candidate = match.group().strip()
+                if self._should_redact_entity(candidate, text, match.start(), match.end()):
+                    matches.append((match.start(), match.end(), "address"))
 
         if redact_names:
             for match in _TITLED_NAME_RE.finditer(text):
                 name_group = match.group(1)
                 if name_group and name_group.upper() not in _ORG_STOPWORDS:
-                    start = match.start(1)
-                    end = match.end(1)
-                    matches.append((start, end, "person_name"))
+                    start, end = match.start(1), match.end(1)
+                    if self._should_redact_entity(name_group, text, start, end):
+                        matches.append((start, end, "person_name"))
 
             for match in _ALLCAPS_NAME_RE.finditer(text):
                 full_match = match.group(0).strip()
@@ -234,7 +257,9 @@ class AegisDoc:
                     )
                 ):
                     continue
-                matches.append((match.start(0), match.end(0), "person_name"))
+                start, end = match.start(0), match.end(0)
+                if self._should_redact_entity(full_match, text, start, end):
+                    matches.append((start, end, "person_name"))
 
         # Une coincidencias superpuestas para no dejar fragmentos del original.
         spans: list[tuple[int, int, str]] = []
