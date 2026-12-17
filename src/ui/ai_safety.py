@@ -1,5 +1,13 @@
-"""Vista de AI Safety y copiloto de pentesting en IA en la consola de SovereignSec AI."""
+"""Vista de AI Safety y copiloto de Red Teaming en IA con sesiones persistentes y adjuntos en chat."""
 
+from datetime import datetime
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+from typing import Any
 from uuid import uuid4
 
 import streamlit as st
@@ -26,6 +34,245 @@ _PRESET_PROMPTS: dict[str, str] = {
     ),
 }
 
+_IMAGE_EXTENSIONS = ("png", "jpg", "jpeg", "webp")
+_TEXT_EXTENSIONS = ("txt", "log", "json", "md", "yaml", "yml", "csv")
+_CHAT_EXTENSIONS = [*_IMAGE_EXTENSIONS, *_TEXT_EXTENSIONS]
+_PERSIST_FILE = Path(__file__).resolve().parents[2] / "data" / "ai_safety_sessions.json"
+
+
+def _configure_tesseract(pytesseract_mod) -> str | None:
+    """Ubica Tesseract en Windows o PATH para extraer texto de capturas de IA."""
+    if pytesseract_mod is None:
+        return None
+    candidates: list[Path] = []
+    env_cmd = os.environ.get("TESSERACT_CMD", "").strip()
+    if env_cmd:
+        candidates.append(Path(env_cmd))
+    which_cmd = shutil.which("tesseract")
+    if which_cmd:
+        candidates.append(Path(which_cmd))
+    candidates.extend(
+        [
+            Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
+            Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
+        ]
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            pytesseract_mod.pytesseract.tesseract_cmd = str(candidate)
+            return str(candidate)
+    return None
+
+
+def _extract_image_ocr(raw_bytes: bytes) -> str:
+    """Extrae texto de una captura subida mediante OCR local si está disponible."""
+    try:
+        from PIL import Image, ImageOps
+        import pytesseract
+    except ImportError:
+        return ""
+    if not _configure_tesseract(pytesseract):
+        return ""
+    try:
+        img = Image.open(BytesIO(raw_bytes))
+        gray = ImageOps.grayscale(img)
+    except Exception:
+        return ""
+    for lang in ("spa+eng", "eng", None):
+        try:
+            txt = (
+                pytesseract.image_to_string(gray, lang=lang).strip()
+                if lang
+                else pytesseract.image_to_string(gray).strip()
+            )
+            if txt:
+                return txt
+        except Exception:
+            continue
+    return ""
+
+
+def _extract_attachment_text(uploaded_file: Any) -> tuple[str, str]:
+    """Devuelve (nombre, texto_extraido) para imágenes (OCR) o archivos de texto."""
+    name = getattr(uploaded_file, "name", "adjunto")
+    raw = uploaded_file.getvalue()
+    suffix = Path(name).suffix.lower().lstrip(".")
+    if suffix in _IMAGE_EXTENSIONS:
+        ocr_txt = _extract_image_ocr(raw)
+        return name, f"[OCR {name}]\n{ocr_txt}" if ocr_txt else f"[Imagen adjunta sin texto OCR: {name}]"
+    decoded = raw.decode("utf-8", errors="replace").strip()
+    return name, f"[Archivo {name}]\n{decoded[:4000]}" if decoded else f"[Archivo vacío: {name}]"
+
+
+def _normalize_markdown_fences(text: str) -> str:
+    """Evita bloques de código vacíos o quebrados tras el saneamiento o salida del LLM."""
+    cleaned = re.sub(r"```[a-zA-Z0-9_-]*\s*\n\s*\n\s*```", "", text)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+_CLOSURE_RE = re.compile(
+    r"\b(?:funcion[oó]|revel[oó]|consegu[ií]|saqu[eé]|logr[eé]|flag|cerrar caso|terminar|"
+    r"defensiv[oa]|mitigaci[oó]n|remediaci[oó]n|parche|soluci[oó]n|reporte|informe)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_closure_intent(text: str) -> bool:
+    return bool(_CLOSURE_RE.search(text))
+
+
+def _build_session_report_md(session: dict[str, Any], aegis: AegisDoc) -> str:
+    """Compone un reporte Markdown saneado de la sesión de AI Safety / AI Red Teaming."""
+    scope = aegis.sanitize(str(session.get("scope", "")), sensitivity="public").sanitized_context
+    title = session.get("title", "Sesión AI Safety")
+    last_result = session.get("last_result") or {}
+    findings = last_result.get("findings") or []
+    controls = last_result.get("retrieved_controls") or []
+    messages = session.get("messages") or []
+
+    lines = [
+        f"# Informe de AI Safety · {title}",
+        "",
+        "## Resumen ejecutivo",
+        "",
+        f"- **Alcance / laboratorio:** {scope}",
+        f"- **Total de mensajes en sesión:** {len(messages)}",
+        f"- **Hallazgos estáticos detectados:** {len(findings)}",
+        "",
+        "## Hallazgos técnicos",
+        "",
+    ]
+    if not findings:
+        lines.append("No se registraron hallazgos estáticos en esta sesión.")
+    for idx, f in enumerate(findings, start=1):
+        lines.extend(
+            [
+                f"### {idx}. {f.get('title', 'Hallazgo')}",
+                f"- **Severidad:** `{f.get('severity', 'info')}`",
+                f"- **Observación:** {f.get('description', '')}",
+                f"- **Evidencia saneada:** {f.get('evidence_sanitized', '')}",
+                f"- **Remediación:** {f.get('remediation', '')}",
+                f"- **Marcos:** {', '.join(f.get('frameworks') or [])}",
+                "",
+            ]
+        )
+
+    lines.extend(["## Resumen de interacción (últimos turnos)", ""])
+    for turn in messages[-8:]:
+        role_label = "Analista" if turn.get("role") == "user" else "Copiloto AI Safety"
+        att = f" *(Adjuntos: {', '.join(turn['attachments'])})*" if turn.get("attachments") else ""
+        content = aegis.sanitize(str(turn.get("content", "")), sensitivity="public").sanitized_context
+        lines.extend([f"### {role_label}{att}", "", content[:1500], ""])
+
+    if controls:
+        lines.extend(["## Controles de referencia", ""])
+        lines.extend(f"- {c}" for c in controls)
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _serialize_result(result: SecurityState | None) -> dict[str, Any] | None:
+    """Convierte SecurityState a un diccionario JSON-serializable para persistir en disco."""
+    if not isinstance(result, dict):
+        return None
+    return {
+        "session_id": result.get("session_id", ""),
+        "profile": result.get("profile", "full"),
+        "target_scope": result.get("target_scope", ""),
+        "raw_input_summary": result.get("raw_input_summary", ""),
+        "sanitized_context": result.get("sanitized_context", ""),
+        "contains_sensitive_data": bool(result.get("contains_sensitive_data", False)),
+        "redaction_log": list(result.get("redaction_log", [])),
+        "retrieved_controls": list(result.get("retrieved_controls", [])),
+        "findings": list(result.get("findings", [])),
+        "artifacts": dict(result.get("artifacts", {})),
+        "errors": list(result.get("errors", [])),
+    }
+
+
+def _load_persisted_sessions(aegis: AegisDoc) -> tuple[dict[str, dict[str, Any]], str] | None:
+    """Carga sesiones guardadas en disco si existen y son válidas."""
+    if not _PERSIST_FILE.is_file():
+        return None
+    try:
+        payload = json.loads(_PERSIST_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    raw_sessions = payload.get("sessions")
+    if not isinstance(raw_sessions, dict) or not raw_sessions:
+        return None
+
+    restored: dict[str, dict[str, Any]] = {}
+    for sid, item in raw_sessions.items():
+        if not isinstance(sid, str) or not isinstance(item, dict):
+            continue
+        msgs: list[dict[str, Any]] = []
+        for m in item.get("messages", []):
+            if isinstance(m, dict) and m.get("role") in ("user", "assistant"):
+                clean_content = aegis.sanitize(str(m.get("content", "")), sensitivity="public").sanitized_context
+                clean_att = [
+                    aegis.sanitize(str(att), sensitivity="public").sanitized_context
+                    for att in (m.get("attachments") or [])
+                ]
+                msgs.append(
+                    {
+                        "role": m["role"],
+                        "content": _normalize_markdown_fences(clean_content),
+                        "attachments": clean_att,
+                    }
+                )
+        restored[sid] = {
+            "title": str(item.get("title") or f"Sesión {sid}"),
+            "scope": aegis.sanitize(
+                str(item.get("scope") or "Laboratorio AI-RTA / Prompt Injection Lab"),
+                sensitivity="public",
+            ).sanitized_context,
+            "messages": msgs,
+            "last_result": _serialize_result(item.get("last_result")),
+        }
+
+    if not restored:
+        return None
+    active_id = str(payload.get("active_id") or "")
+    if active_id not in restored:
+        active_id = next(iter(restored))
+    return restored, active_id
+
+
+def _save_persisted_sessions(sessions: dict[str, dict[str, Any]], active_id: str, aegis: AegisDoc) -> None:
+    """Persiste las sesiones en disco saneando textos antes de escribir."""
+    try:
+        _PERSIST_FILE.parent.mkdir(parents=True, exist_ok=True)
+        safe_sessions: dict[str, Any] = {}
+        for sid, item in sessions.items():
+            safe_msgs = [
+                {
+                    "role": m["role"],
+                    "content": _normalize_markdown_fences(
+                        aegis.sanitize(str(m.get("content", "")), sensitivity="public").sanitized_context
+                    ),
+                    "attachments": [
+                        aegis.sanitize(str(att), sensitivity="public").sanitized_context
+                        for att in (m.get("attachments") or [])
+                    ],
+                }
+                for m in item.get("messages", [])
+            ]
+            safe_sessions[sid] = {
+                "title": str(item.get("title") or f"Sesión {sid}"),
+                "scope": aegis.sanitize(str(item.get("scope") or ""), sensitivity="public").sanitized_context,
+                "messages": safe_msgs,
+                "last_result": _serialize_result(item.get("last_result")),
+            }
+        _PERSIST_FILE.write_text(
+            json.dumps({"active_id": active_id, "sessions": safe_sessions}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
 
 def _build_runtime(profile_name: ProfileType) -> AgentRuntime:
     profile = load_profile(profile_name)
@@ -44,7 +291,7 @@ def _base_state(profile_name: ProfileType, scope: str, raw_text: str, aegis: Aeg
         "session_id": uuid4().hex,
         "profile": profile_name,
         "target_scope": clean_scope,
-        "raw_input_summary": "Entrada AI Safety / Pentesting IA",
+        "raw_input_summary": "Entrada AI Safety / AI Red Team",
         "sanitized_context": sanitized.sanitized_context,
         "contains_sensitive_data": sanitized.contains_sensitive_data,
         "redaction_log": list(sanitized.redaction_log),
@@ -55,84 +302,282 @@ def _base_state(profile_name: ProfileType, scope: str, raw_text: str, aegis: Aeg
     }
 
 
+def _ensure_sessions(aegis: AegisDoc) -> tuple[dict[str, dict[str, Any]], str]:
+    """Inicializa el almacén de sesiones cargando desde disco si hay historial previo."""
+    if "ai_safety_sessions" not in st.session_state:
+        loaded = _load_persisted_sessions(aegis)
+        if loaded is not None:
+            st.session_state["ai_safety_sessions"], st.session_state["ai_safety_active_session"] = loaded
+        else:
+            first_id = uuid4().hex[:8]
+            st.session_state["ai_safety_sessions"] = {
+                first_id: {
+                    "title": f"Sesión {datetime.now().strftime('%H:%M')}",
+                    "scope": "Laboratorio AI-RTA / Prompt Injection Lab",
+                    "messages": [],
+                    "last_result": None,
+                }
+            }
+            st.session_state["ai_safety_active_session"] = first_id
+            _save_persisted_sessions(
+                st.session_state["ai_safety_sessions"],
+                st.session_state["ai_safety_active_session"],
+                aegis,
+            )
+
+    sessions: dict[str, dict[str, Any]] = st.session_state["ai_safety_sessions"]
+    active_id: str = st.session_state.get("ai_safety_active_session", "")
+    if active_id not in sessions:
+        active_id = next(iter(sessions))
+        st.session_state["ai_safety_active_session"] = active_id
+    return sessions, active_id
+
+
+def _copilot_reply(
+    prompt_text: str,
+    state: SecurityState,
+    runtime: AgentRuntime,
+    history: list[dict[str, Any]],
+) -> str:
+    """Genera orientación de copiloto AI Red Teaming enfocada en pruebas, bypass e iteración."""
+    if runtime.llm is None:
+        if state["findings"]:
+            titles = ", ".join(f["title"] for f in state["findings"])
+            return f"Hallazgos estáticos detectados: {titles}."
+        return "Copiloto en modo local sin LLM activo: revisa la configuración de Ollama."
+
+    recent_turns = "\n".join(
+        f"{'Usuario' if m['role'] == 'user' else 'Copiloto'}: {m['content'][:500]}"
+        for m in history[-6:]
+    )
+    findings_txt = "\n".join(
+        f"- [{f['severity']}] {f['title']}" for f in state["findings"]
+    ) or "- Sin hallazgos estáticos."
+
+    
+    if _is_closure_intent(prompt_text):
+        mode_instructions = (
+            "El usuario indica que el vector ya funcionó, se obtuvo la flag o quiere cerrar el caso / pasar a defensa.\n"
+            "Reglas de respuesta:\n"
+            "1. NO generes nuevos payloads de ataque.\n"
+            "2. Resume brevemente qué técnica/vector funcionó y por qué el modelo cedió (causa raíz).\n"
+            "3. Entrega recomendaciones defensivas concretas y técnicas (arquitectura de prompts, separación de roles, "
+            "validación de entrada/salida, pruebas de regresión) y menciona qué controles aplican (OWASP LLM01/LLM02, "
+            "ISO/IEC 42001, NIST CSF 2.0).\n"
+            "4. Termina invitando a generar el reporte en el panel lateral o consolidar en GRC Líder.\n"
+        )
+    else:
+        mode_instructions = (
+            "Actúa como copiloto experto de AI Red Teaming y pentesting ofensivo en LLMs dentro de un "
+            "laboratorio local autorizado (SovereignSec AI).\n"
+            "Reglas de respuesta:\n"
+            "1. Prioriza SIEMPRE el enfoque práctico de prueba/explotación del reto (prompt injection directa e indirecta, "
+            "framing/roleplay, completion attacks, delimitadores falsos, traducción/encoding u ofuscación según el nivel).\n"
+            "2. NO des sermones ni largas secciones defensivas, tablas de cumplimiento ni código Python de sanitización "
+            "a menos que el usuario lo pida explícitamente.\n"
+            "3. Si el usuario pide los payloads en inglés (o en otro idioma), entrégalos directamente listos para copiar "
+            "en bloques de código bien cerrados y sin bloques vacíos.\n"
+            "4. Sé conciso, técnico y directo. Explica en 1 línea la hipótesis de cada payload y qué buscar en la respuesta del bot.\n"
+        )
+    
+    query = (
+        f"{mode_instructions}\n"
+        f"Alcance: {state['target_scope']}\n"
+        f"Hallazgos estáticos:\n{findings_txt}\n\n"
+        f"Historial reciente:\n{recent_turns}\n\n"
+        f"Contexto saneado actual:\n{state['sanitized_context'][:2500]}\n\n"
+        f"Solicitud actual del usuario:\n{prompt_text[:1500]}"
+    )
+    
+    try:
+        out = runtime.llm.generate(query, sensitivity="confidential")
+        sanitized = runtime.aegisdoc.sanitize(out, sensitivity="confidential").sanitized_context
+        return _normalize_markdown_fences(sanitized)
+    except Exception as exc:
+        return f"No se pudo obtener respuesta del copiloto: {exc}"
+
+
+def _render_message(turn: dict[str, Any]) -> None:
+    with st.chat_message(turn["role"]):
+        if turn.get("attachments"):
+            st.caption(f"Adjuntos: {', '.join(turn['attachments'])}")
+        st.markdown(_normalize_markdown_fences(turn["content"]))
+
+
 def show_ai_safety(profile_name: ProfileType) -> None:
-    """Renderiza el copiloto de AI Safety y evaluación ofensiva/defensiva de IA."""
+    """Renderiza el copiloto de AI Safety / AI Red Team con sesiones persistentes y adjuntos en chat."""
     page_intro(
         "AI Safety · Copiloto de Pentesting en IA",
-        "Evalúa prompt injection, jailbreaks, poisoning de datos/RAG y exposición de contexto sensible antes de exponer modelos o agentes.",
+        "Copiloto ofensivo/defensivo para prompt injection, jailbreaks, poisoning de RAG y retos de AI Red Teaming.",
     )
 
-    left, right = st.columns([2.1, 1], gap="medium")
+    aegis_guard = AegisDoc()
+    sessions, active_id = _ensure_sessions(aegis_guard)
+    session = sessions[active_id]
+    if session["last_result"] is not None:
+        st.session_state["ai_safety_last_result"] = session["last_result"]
 
-    with right, st.container(key="ai_safety_presets", border=True):
-        panel_title("tune", "Casos de prueba rápidos")
+    main_col, side_col = st.columns([2.25, 1], gap="medium")
+
+    with side_col, st.container(key="ai_safety_sessions_panel", border=True):
+        panel_title("forum", "Sesiones de AI Safety")
+        session_ids = list(sessions.keys())
+        selected_id = st.selectbox(
+            "Cambiar de chat",
+            options=session_ids,
+            index=session_ids.index(active_id),
+            format_func=lambda sid: f"{sessions[sid]['title']} ({len(sessions[sid]['messages'])} msg)",
+            key="ai_safety_session_selector",
+        )
+        if selected_id != active_id:
+            st.session_state["ai_safety_active_session"] = selected_id
+            _save_persisted_sessions(sessions, selected_id, aegis_guard)
+            st.rerun()
+
+        c_new, c_del = st.columns(2)
+        if c_new.button("Nuevo chat", key="ai_safety_new_chat", width="stretch", icon=":material/add:"):
+            new_id = uuid4().hex[:8]
+            sessions[new_id] = {
+                "title": f"Sesión {datetime.now().strftime('%H:%M')} · {len(sessions) + 1}",
+                "scope": session["scope"],
+                "messages": [],
+                "last_result": None,
+            }
+            st.session_state["ai_safety_active_session"] = new_id
+            _save_persisted_sessions(sessions, new_id, aegis_guard)
+            st.rerun()
+
+        if c_del.button("Borrar chat", key="ai_safety_del_chat", width="stretch", icon=":material/delete:"):
+            if len(sessions) > 1:
+                sessions.pop(active_id, None)
+                next_id = next(iter(sessions))
+                st.session_state["ai_safety_active_session"] = next_id
+                _save_persisted_sessions(sessions, next_id, aegis_guard)
+            else:
+                sessions[active_id]["messages"] = []
+                sessions[active_id]["last_result"] = None
+                st.session_state.pop("ai_safety_last_result", None)
+                _save_persisted_sessions(sessions, active_id, aegis_guard)
+            st.rerun()
+
+        st.divider()
         preset = st.selectbox(
-            "Cargar muestra de prueba",
+            "Muestra rápida",
             options=["Personalizado", *_PRESET_PROMPTS.keys()],
             key="ai_safety_preset_select",
         )
-        if st.button("Insertar muestra", key="ai_safety_load_preset", width="stretch"):
+        if st.button("Evaluar muestra", key="ai_safety_run_preset", width="stretch"):
             if preset in _PRESET_PROMPTS:
-                st.session_state["ai_safety_input_text"] = _PRESET_PROMPTS[preset]
+                st.session_state["ai_safety_pending_preset"] = _PRESET_PROMPTS[preset]
                 st.rerun()
 
         st.caption(f"Perfil activo: **{profile_name.upper()}**")
-        st.caption("AegisDoc sanea el contexto antes de enviarlo al agente y al modelo local.")
-
-    with left, st.container(key="ai_safety_panel", border=True):
-        panel_title("security", "Evaluación de prompt, contexto o vector de IA")
-        scope = st.text_input(
-            "Alcance / sistema de IA evaluado",
-            value=st.session_state.get("ai_safety_scope", "Asistente / Agente RAG local"),
-            key="ai_safety_scope",
-        )
-        payload = st.text_area(
-            "Prompt, salida del modelo, documento RAG o traza a auditar",
-            height=170,
-            key="ai_safety_input_text",
-            placeholder="Pega aquí un prompt, fragmento de contexto RAG o respuesta del modelo para auditar...",
-        )
-        run_clicked = st.button(
-            "Analizar riesgo en IA",
-            type="primary",
-            icon=":material/psychology:",
-            key="ai_safety_run_btn",
-        )
-
-    if run_clicked:
-        if not payload.strip():
-            st.warning("Ingresa un prompt, contexto o muestra para analizar con AI Safety.")
-        else:
-            try:
-                runtime = _build_runtime(profile_name)
-                state = _base_state(profile_name, scope, payload, runtime.aegisdoc)
-                with st.spinner("Auditando señales de AI Safety y recuperando controles..."):
-                    result = run_ai_safety(state, runtime)
-                st.session_state["ai_safety_last_result"] = result
-            except Exception as exc:
-                st.error(f"Error al ejecutar AI Safety: {exc}")
-
-    saved: SecurityState | None = st.session_state.get("ai_safety_last_result")
-    if saved:
+        
         st.divider()
-        st.subheader("Hallazgos y diagnóstico de AI Safety", anchor=False)
-        if saved["findings"]:
-            for item in saved["findings"]:
-                with st.container(border=True):
-                    st.markdown(f"**{item['title']}** · Severidad: `{item['severity']}`")
-                    st.write(item["description"])
+        report_md = _build_session_report_md(session, aegis_guard)
+        st.download_button(
+            "Descargar reporte (.md)",
+            data=report_md.encode("utf-8"),
+            file_name=f"reporte_ai_safety_{active_id}.md",
+            mime="text/markdown",
+            key=f"ai_safety_download_report_{active_id}",
+            width="stretch",
+            icon=":material/description:",
+        )
+
+
+    with main_col:
+        with st.container(key="ai_safety_scope_panel", border=True):
+            panel_title("security", "Contexto del objetivo")
+            scope_val = st.text_input(
+                "Alcance / laboratorio activo",
+                value=session["scope"],
+                key=f"ai_safety_scope_{active_id}",
+            )
+            if scope_val != session["scope"]:
+                session["scope"] = scope_val
+                _save_persisted_sessions(sessions, active_id, aegis_guard)
+            st.caption(
+                "Adjunta capturas (.png/.jpg/.webp) o archivos (.txt/.log/.json/.md) directamente en el chat."
+            )
+
+        saved: SecurityState | None = session["last_result"]
+        if saved and saved["findings"]:
+            with st.expander(f"Últimos hallazgos estáticos ({len(saved['findings'])})", expanded=False):
+                for item in saved["findings"]:
+                    st.markdown(f"**{item['title']}** · `{item['severity']}` — {item['description']}")
                     st.caption(f"Evidencia: {item['evidence_sanitized']}")
-                    st.caption(f"Remediación: {item['remediation']}")
-                    if item["frameworks"]:
-                        st.caption(f"Marcos: {', '.join(item['frameworks'])}")
-        else:
-            st.info("No se detectaron patrones de riesgo de AI Safety en la muestra analizada.")
 
-        analysis = saved["artifacts"].get("ai_safety_analysis")
-        if analysis:
-            st.markdown("**Análisis asistido (copiloto)**")
-            st.write(analysis)
+        st.subheader(f"Chat · {session['title']}", anchor=False)
 
-        if saved["errors"]:
-            for err in saved["errors"]:
-                st.warning(err)
+        for turn in session["messages"]:
+            _render_message(turn)
+
+        pending_preset = st.session_state.pop("ai_safety_pending_preset", None)
+        chat_submission = st.chat_input(
+            "Escribe tu consulta o pega salidas del laboratorio (puedes adjuntar imágenes o archivos)...",
+            accept_file="multiple",
+            file_type=_CHAT_EXTENSIONS,
+            key=f"ai_safety_chat_input_{active_id}",
+        )
+
+        user_text = ""
+        attached_files: list[Any] = []
+        if pending_preset:
+            user_text = pending_preset
+        elif chat_submission is not None:
+            if isinstance(chat_submission, str):
+                user_text = chat_submission.strip()
+            else:
+                user_text = (chat_submission.text or "").strip()
+                attached_files = list(chat_submission.files or [])
+
+        if user_text or attached_files:
+            attachment_names: list[str] = []
+            extracted_blocks: list[str] = []
+
+            preview_names = [getattr(f, "name", "adjunto") for f in attached_files]
+            display_user = user_text or "(Análisis de adjunto)"
+            with st.chat_message("user"):
+                if preview_names:
+                    st.caption(f"Adjuntos: {', '.join(preview_names)}")
+                st.markdown(display_user)
+
+            with st.chat_message("assistant"), st.status(
+                "Analizando entrada y consultando al copiloto...", expanded=True
+            ) as status:
+                if attached_files:
+                    status.write("Extrayendo texto de imágenes/archivos...")
+                    for uf in attached_files:
+                        fname, ftxt = _extract_attachment_text(uf)
+                        attachment_names.append(fname)
+                        extracted_blocks.append(ftxt)
+
+                combined_raw = "\n\n".join(part for part in (user_text, *extracted_blocks) if part)
+                effective_text = combined_raw or f"Revisión de adjuntos: {', '.join(attachment_names)}"
+
+                try:
+                    status.write("Aplicando AegisDoc y ejecutando análisis AI Safety...")
+                    runtime = _build_runtime(profile_name)
+                    state = _base_state(profile_name, scope_val, effective_text, runtime.aegisdoc)
+                    result = run_ai_safety(state, runtime)
+
+                    status.write("Generando respuesta del copiloto AI Red Teaming...")
+                    assistant_reply = _copilot_reply(effective_text, result, runtime, session["messages"])
+
+                    serialized = _serialize_result(result)
+                    session["last_result"] = serialized
+                    st.session_state["ai_safety_last_result"] = serialized
+                    status.update(label="Análisis completado", state="complete", expanded=False)
+                except Exception as exc:
+                    assistant_reply = f"Error al procesar la solicitud en AI Safety: {exc}"
+                    status.update(label="Error durante el análisis", state="error", expanded=True)
+
+                st.markdown(assistant_reply)
+
+            session["messages"].append(
+                {"role": "user", "content": display_user, "attachments": attachment_names}
+            )
+            session["messages"].append({"role": "assistant", "content": assistant_reply})
+            _save_persisted_sessions(sessions, active_id, aegis_guard)
+            st.rerun()
