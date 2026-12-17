@@ -3,8 +3,8 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import zip_longest
-from typing import Literal, NotRequired, cast
 from pathlib import PureWindowsPath
+from typing import Literal, NotRequired, cast
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
@@ -12,9 +12,10 @@ from langgraph.graph.state import CompiledStateGraph
 from langsmith import tracing_context
 
 from src.agents._common import AgentRuntime
-from src.agents.ai_safety_grc_agent import run_ai_safety_grc
+from src.agents.ai_safety_agent import run_ai_safety
 from src.agents.blue_team_agent import run_blue_team
 from src.agents.cloud_sec_agent import run_cloud_sec
+from src.agents.grc_agent import run_grc
 from src.agents.red_team_agent import run_red_team
 from src.agents.report_agent import run_report
 from src.memory.chroma_store import ChromaStore
@@ -50,7 +51,7 @@ class _ParallelState(SecurityState):
     red_team_result: NotRequired[SecurityState]
     blue_team_result: NotRequired[SecurityState]
     cloud_sec_result: NotRequired[SecurityState]
-    ai_safety_grc_result: NotRequired[SecurityState]
+    ai_safety_result: NotRequired[SecurityState]
 
 
 def create_runtime(profile: RuntimeProfile) -> AgentRuntime:
@@ -87,7 +88,6 @@ def _parallel_node(name: str, run_agent: Callable[[SecurityState], SecurityState
 
 def _join_nodes(names: list[str], top_k: int):
     def merge(state: _ParallelState) -> dict:
-        # Cada rama escribe en su propio canal. La unión sigue el orden declarado.
         original_artifacts = state["artifacts"]
         findings = {finding["id"]: finding for finding in state["findings"]}
         artifacts = dict(original_artifacts)
@@ -145,7 +145,7 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
             "retrieved_controls": [runtime.aegisdoc.sanitize(control).sanitized_context for control in controls],
         }
 
-    agents: dict[str, Callable[[SecurityState], SecurityState]] = {
+    domain_agents: dict[str, Callable[[SecurityState], SecurityState]] = {
         "red_team": lambda state: run_red_team(
             state, runtime, snapshot=state["sanitized_context"] if evidence.kind == "http" else "",
         ),
@@ -154,32 +154,35 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
             state, runtime, filename=evidence.filename if evidence.kind == "iac" else "manifest.yaml",
             source=evidence.text if evidence.kind == "iac" else "",
         ),
-        "ai_safety_grc": lambda state: run_ai_safety_grc(state, runtime),
+        "ai_safety": lambda state: run_ai_safety(state, runtime),
     }
+
     graph.add_node("prepare", prepare)
+    graph.add_node("grc", lambda state: run_grc(state, runtime, generate_report=False))
     graph.add_node("report", lambda state: run_report(state, runtime))
     graph.add_edge(START, "prepare")
     previous = "prepare"
 
     if runtime.profile.execution_mode == "strict_sequential":
-        for name, run_agent in agents.items():
+        for name, run_agent in domain_agents.items():
             graph.add_node(name, run_agent)
             graph.add_edge(previous, name)
             previous = name
     else:
-        names = list(agents)
+        names = list(domain_agents)
         capacity = runtime.profile.max_concurrent_agents
         for start in range(0, len(names), capacity):
             batch = names[start:start + capacity]
             barrier = f"merge_{batch[-1]}"
             for name in batch:
-                graph.add_node(name, _parallel_node(name, agents[name]))
+                graph.add_node(name, _parallel_node(name, domain_agents[name]))
                 graph.add_edge(previous, name)
             graph.add_node(barrier, _join_nodes(batch, runtime.profile.rag_top_k))
             graph.add_edge(batch, barrier)
             previous = barrier
 
-    graph.add_edge(previous, "report")
+    graph.add_edge(previous, "grc")
+    graph.add_edge("grc", "report")
     graph.add_edge("report", END)
     return graph.compile()
 
@@ -201,7 +204,6 @@ def run_workflow(
     elif profile is not None and runtime.profile.name != profile:
         raise ValueError("El perfil solicitado debe coincidir con el perfil del runtime.")
 
-    # El alcance entra saneado y el contenido original queda fuera de los canales de LangGraph.
     scope = runtime.aegisdoc.sanitize(target_scope, sensitivity="public")
     state = _initial_state(scope.sanitized_context, runtime.profile.name)
     state["redaction_log"] = [f"Alcance · {entry}" for entry in scope.redaction_log]

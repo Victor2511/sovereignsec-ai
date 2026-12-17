@@ -1,10 +1,11 @@
-"""Consola local de SovereignSec AI: anonimización con AegisDoc, Blue Team y Red Team."""
+"""Consola local de SovereignSec AI: anonimización con AegisDoc, Blue Team, Red Team, AI Safety y GRC."""
 
 from io import BytesIO
 import os
 from pathlib import Path
 import shutil
 import sys
+from typing import cast
 
 import streamlit as st
 
@@ -15,8 +16,11 @@ if not __package__:
         sys.path.insert(0, project_root)
 
 from src.privacy.aegisdoc import AegisDoc, RedactionResult
+from src.state.security_state import ProfileType
+from src.ui.ai_safety import show_ai_safety
 from src.ui.design import masthead, page_intro, panel_title, profile_details
 from src.ui.dfir import show_dfir_case
+from src.ui.grc import show_grc
 from src.ui.red_team import show_red_team
 
 _AEGISDOC_EXTENSIONS = [
@@ -354,20 +358,27 @@ def _show_aegisdoc_panel() -> str:
 def main() -> None:
     st.set_page_config(page_title="SovereignSec AI", page_icon=":material/shield:", layout="wide")
     masthead()
-    aegis_tab, dfir_tab, red_tab = st.tabs(
+    aegis_tab, dfir_tab, red_tab, ai_safety_tab, grc_tab = st.tabs(
         (
             ":material/verified_user: AegisDoc",
             ":material/shield: Blue Team",
             ":material/radar: Red Team",
+            ":material/psychology: AI Safety",
+            ":material/rule: GRC Líder",
         ),
         key="workspace",
     )
     with aegis_tab:
         profile = _show_aegisdoc_panel()
+    active_profile = cast(ProfileType, profile)
     with dfir_tab:
-        show_dfir_case(profile)
+        show_dfir_case(active_profile)
     with red_tab:
         show_red_team()
+    with ai_safety_tab:
+        show_ai_safety(active_profile)
+    with grc_tab:
+        show_grc(active_profile)
 
 
 if __name__ == "__main__":
