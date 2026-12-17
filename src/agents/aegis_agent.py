@@ -5,16 +5,41 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any
+from typing import cast
 
-from src.agents._common import AgentRuntime, append_error, make_finding, set_artifact
-from src.privacy.aegisdoc import AegisDoc
-from src.state.security_state import SecurityState
+from src.agents._common import AgentRuntime
+from src.state.security_state import Finding, FindingCategory, FindingSeverity, SecurityState
 
 _CANDIDATE_RE = re.compile(
     r"\b[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑ'\-]+(?:\s+(?:de|del|la|las|los|y|[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑ'\-]+)){1,4}\b"
 )
-_TECH_PREFIXES = ("OWASP", "NIST", "ISO", "IEC", "CVE", "CWE", "MITRE", "ATT&CK", "SOC", "SIEM", "API", "LLM")
+_TECH_PREFIXES = (
+    "OWASP",
+    "NIST",
+    "ISO",
+    "IEC",
+    "CVE",
+    "CWE",
+    "MITRE",
+    "ATT&CK",
+    "SOC",
+    "SIEM",
+    "API",
+    "LLM",
+)
+_NOISE_CANDIDATES = {
+    "EDICTO",
+    "EDICTO EXPEDIENTE",
+    "PODER",
+    "SE HACE SABER",
+    "SUCESION",
+    "SUCESIÓN",
+    "ASUNTO",
+    "CARACAS",
+    "JUDICIAL",
+}
+_BANNER_LINE_RE = re.compile(r"^=+\s*ARCHIVO:.*?=+$", re.MULTILINE)
+_MARKER_RE = re.compile(r"^\[[A-Z0-9_]+\]$")
 
 _DECISION_CACHE: dict[str, dict[str, str]] = {}
 
@@ -28,11 +53,21 @@ def _heuristic_classify(candidate: str) -> str:
     """Clasificación contextual rápida sin depender de listas enormes de stopwords."""
     stripped = candidate.strip()
     upper = stripped.upper()
+    if upper in _NOISE_CANDIDATES or (stripped.isupper() and len(stripped.split()) == 1):
+        return "technical_term"
     if any(upper == p or upper.startswith(f"{p} ") or upper.startswith(f"{p}-") for p in _TECH_PREFIXES):
         return "technical_term"
-    if re.search(r"\b(?:top\s*10|csf|framework|standard|iso/\d+|llm\d+|a0\d|pr\.[a-z]{2})\b", stripped, re.IGNORECASE):
+    if re.search(
+        r"\b(?:top\s*10|csf|framework|standard|iso/\d+|llm\d+|a0\d|pr\.[a-z]{2})\b",
+        stripped,
+        re.IGNORECASE,
+    ):
         return "technical_term"
-    if re.search(r"\b(?:av(?:enida|\.)?|calle|urb(?:anizaci[oó]n|\.)?|sector|quinta|edif(?:icio|\.)?|piso|apto)\b", stripped, re.IGNORECASE):
+    if re.search(
+        r"\b(?:av(?:enida|\.)?|calle|urb(?:anizaci[oó]n|\.)?|sector|quinta|edif(?:icio|\.)?|piso|apto)\b",
+        stripped,
+        re.IGNORECASE,
+    ):
         return "pii_address"
     return "pii_person"
 
@@ -77,8 +112,36 @@ def _llm_classify_candidates(text: str, candidates: list[str], runtime: AgentRun
     return dict(decisions)
 
 
+def _build_finding(
+    *,
+    title: str,
+    severity: FindingSeverity,
+    description: str,
+    evidence_sanitized: str,
+    remediation: str,
+    frameworks: list[str],
+    category: FindingCategory = "privacy",
+) -> Finding:
+    digest = hashlib.sha256(f"{title}:{evidence_sanitized}".encode("utf-8")).hexdigest()[:10]
+    return cast(
+        Finding,
+        {
+            "id": f"aegis-{digest}",
+            "agent": "aegis_agent",
+            "category": category,
+            "severity": severity,
+            "title": title,
+            "description": description,
+            "evidence_sanitized": evidence_sanitized,
+            "remediation": remediation,
+            "frameworks": frameworks,
+        },
+    )
+
+
 def make_aegis_verifier(runtime: AgentRuntime, source_text: str):
     """Construye un verificador contextual compatible con AegisDoc(entity_verifier=...)."""
+
     def verify(entity_text: str, _context: str) -> bool:
         classification = _llm_classify_candidates(source_text, [entity_text], runtime).get(
             entity_text, _heuristic_classify(entity_text)
@@ -95,33 +158,41 @@ def run_aegis_agent(
     raw_text: str = "",
 ) -> SecurityState:
     """Ejecuta el agente inteligente de privacidad sobre el estado de seguridad."""
+    artifacts = dict(state.get("artifacts") or {})
+    errors = list(state.get("errors") or [])
+    findings = list(state.get("findings") or [])
+    redaction_log = list(state.get("redaction_log") or [])
+
     working_text = (raw_text or state.get("sanitized_context") or "").strip()
     if not working_text:
-        return set_artifact(
-            state,
-            "aegis_agent",
+        artifacts["aegis_agent"] = json.dumps(
             {
                 "mode": "smart",
+                "llm_enabled": runtime.llm is not None,
                 "candidates_evaluated": 0,
                 "redacted_entities": [],
                 "preserved_entities": [],
             },
+            ensure_ascii=False,
         )
+        return {**state, "artifacts": artifacts}
 
+    scan_text = _BANNER_LINE_RE.sub("", working_text)
     candidates: list[str] = []
     seen: set[str] = set()
-    for match in _CANDIDATE_RE.finditer(working_text):
+    for match in _CANDIDATE_RE.finditer(scan_text):
         cand = match.group(0).strip()
-        if cand and cand not in seen:
-            seen.add(cand)
-            candidates.append(cand)
+        if not cand or cand in seen or _MARKER_RE.match(cand) or cand.upper() in _NOISE_CANDIDATES:
+            continue
+        seen.add(cand)
+        candidates.append(cand)
         if len(candidates) >= 25:
             break
 
     try:
-        classifications = _llm_classify_candidates(working_text, candidates, runtime)
+        classifications = _llm_classify_candidates(scan_text, candidates, runtime)
     except Exception as exc:
-        state = append_error(state, f"aegis_agent: {exc}")
+        errors.append(f"aegis_agent: {exc}")
         classifications = {c: _heuristic_classify(c) for c in candidates}
 
     redacted_entities: list[str] = []
@@ -141,7 +212,6 @@ def run_aegis_agent(
         else:
             preserved_entities.append(f"{cand} ({label})")
 
-    # Aplica siempre el saneamiento base de AegisDoc para secretos/tokens/PII estructurado.
     base_clean = runtime.aegisdoc.sanitize(updated_text, sensitivity="public")
     final_context = base_clean.sanitized_context
     has_sensitive = bool(
@@ -150,7 +220,6 @@ def run_aegis_agent(
         or bool(redacted_entities)
     )
 
-    redaction_log = list(state.get("redaction_log") or [])
     for entry in base_clean.redaction_log:
         tagged = f"AegisAgent · {entry}"
         if tagged not in redaction_log:
@@ -160,34 +229,21 @@ def run_aegis_agent(
         if agent_entry not in redaction_log:
             redaction_log.append(agent_entry)
 
-    next_state: SecurityState = {
-        **state,
-        "sanitized_context": final_context,
-        "contains_sensitive_data": has_sensitive,
-        "redaction_log": redaction_log,
-    }
-
-    if redacted_entities:
-        finding = make_finding(
-            agent="aegis_agent",
-            title="Entidades sensibles clasificadas y anonimizadas por AegisAgent",
-            severity="medium",
-            description=(
-                "Se identificaron entidades personales o de ubicación en el contexto y se anonimizaron "
-                "conservando términos técnicos y marcos normativos."
-            ),
-            evidence_sanitized=", ".join(redacted_entities[:8]),
-            remediation="Mantener anonimización contextual previa al envío de prompts, logs o reportes.",
-            frameworks=["ISO/IEC 27001 A.5.34", "ISO/IEC 42001 A.5.2", "OWASP LLM02:2025"],
+        findings.append(
+            _build_finding(
+                title="Entidades sensibles clasificadas y anonimizadas por AegisAgent",
+                severity="medium",
+                description=(
+                    "Se identificaron entidades personales o de ubicación en el contexto y se anonimizaron "
+                    "conservando términos técnicos y marcos normativos."
+                ),
+                evidence_sanitized=", ".join(redacted_entities[:8]),
+                remediation="Mantener anonimización contextual previa al envío de prompts, logs o reportes.",
+                frameworks=["ISO/IEC 27001 A.5.34", "ISO/IEC 42001 A.5.2", "OWASP LLM02:2025"],
+            )
         )
-        next_state = {
-            **next_state,
-            "findings": [*list(state.get("findings") or []), finding],
-        }
 
-    return set_artifact(
-        next_state,
-        "aegis_agent",
+    artifacts["aegis_agent"] = json.dumps(
         {
             "mode": "smart",
             "llm_enabled": runtime.llm is not None,
@@ -195,4 +251,15 @@ def run_aegis_agent(
             "redacted_entities": redacted_entities,
             "preserved_entities": preserved_entities,
         },
+        ensure_ascii=False,
     )
+
+    return {
+        **state,
+        "sanitized_context": final_context,
+        "contains_sensitive_data": has_sensitive,
+        "redaction_log": redaction_log,
+        "findings": findings,
+        "artifacts": artifacts,
+        "errors": errors,
+    }

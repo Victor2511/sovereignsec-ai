@@ -1,6 +1,7 @@
 """Consola local de SovereignSec AI: anonimización con AegisDoc/AegisAgent, Blue Team, Red Team, AI Safety y GRC."""
 
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import shutil
@@ -193,6 +194,19 @@ def _clear_aegisdoc_state() -> None:
         st.session_state.pop(key, None)
 
 
+def _parse_aegis_artifact(agent_state: SecurityState) -> dict[str, Any]:
+    raw_artifact = (agent_state.get("artifacts") or {}).get("aegis_agent")
+    if isinstance(raw_artifact, str):
+        try:
+            parsed = json.loads(raw_artifact)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    if isinstance(raw_artifact, dict):
+        return dict(raw_artifact)
+    return {}
+
+
 def _render_redaction_output(
     agent_state: SecurityState,
     sensitivity: str,
@@ -207,7 +221,7 @@ def _render_redaction_output(
     sanitized_text = str(agent_state.get("sanitized_context", ""))
     contains_sensitive = bool(agent_state.get("contains_sensitive_data", False))
     redaction_log = list(agent_state.get("redaction_log") or [])
-    agent_artifact: dict[str, Any] = dict((agent_state.get("artifacts") or {}).get("aegis_agent") or {})
+    agent_artifact = _parse_aegis_artifact(agent_state)
 
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Datos sensibles detectados", "Sí" if contains_sensitive else "No")
@@ -329,7 +343,8 @@ def _show_aegisdoc_panel() -> str:
             )
 
     if run_anon:
-        chunks: list[str] = []
+        body_chunks: list[str] = []
+        display_chunks: list[str] = []
         labels: list[str] = []
         all_notes: list[str] = []
 
@@ -341,17 +356,21 @@ def _show_aegisdoc_panel() -> str:
                     return profile
                 extracted, notes = _extract_uploaded_document(raw, uf.name, force_ocr=force_ocr)
                 all_notes.extend(f"{uf.name}: {n}" for n in notes)
-                chunks.append(f"===== ARCHIVO: {uf.name} =====\n{extracted}")
+                body_chunks.append(extracted)
+                display_chunks.append(f"===== ARCHIVO: {uf.name} =====\n{extracted}")
                 labels.append(uf.name)
 
         if pasted_text and pasted_text.strip():
-            chunks.append(f"===== TEXTO PEGADO =====\n{pasted_text.strip()}")
+            clean_paste = pasted_text.strip()
+            body_chunks.append(clean_paste)
+            display_chunks.append(f"===== TEXTO PEGADO =====\n{clean_paste}")
             labels.append("texto_pegado")
 
-        if not chunks:
+        if not body_chunks:
             st.warning("Sube al menos un documento o pega texto para anonimizar.")
         else:
-            combined_input = "\n\n".join(chunks)
+            combined_body = "\n\n".join(body_chunks)
+            combined_display = "\n\n".join(display_chunks)
             source_label = ", ".join(labels)
             base_stem = Path(uploaded_files[0].name).stem if len(uploaded_files) == 1 else "documento_anonimizado"
             output_name = f"{base_stem}_sanitizado.txt"
@@ -373,7 +392,7 @@ def _show_aegisdoc_panel() -> str:
                     )
 
                     base_redaction = aegis.sanitize(
-                        combined_input,
+                        combined_body,
                         sensitivity="internal",
                         preserve_network_addresses=preserve_ips,
                         redact_names=redact_names,
@@ -393,7 +412,19 @@ def _show_aegisdoc_panel() -> str:
                         "artifacts": {},
                         "errors": [],
                     }
-                    agent_state = run_aegis_agent(initial_state, runtime, raw_text=combined_input)
+                    agent_state = run_aegis_agent(initial_state, runtime, raw_text=combined_body)
+
+                    # Reaplica los encabezados de archivo sin pasarlos por los regex/LLM de PII.
+                    header_prefix = (
+                        f"===== ARCHIVO: {uploaded_files[0].name} =====\n"
+                        if uploaded_files and len(uploaded_files) == 1
+                        else ""
+                    )
+                    if header_prefix:
+                        agent_state = {
+                            **agent_state,
+                            "sanitized_context": f"{header_prefix}{agent_state.get('sanitized_context', '')}",
+                        }
 
                 st.session_state["aegis_last_result"] = (
                     agent_state,
@@ -401,7 +432,7 @@ def _show_aegisdoc_panel() -> str:
                     source_label,
                     output_name,
                     all_notes,
-                    combined_input,
+                    combined_display,
                 )
             except Exception as exc:
                 st.error(f"No se pudo anonimizar el documento con AegisAgent: {exc}")

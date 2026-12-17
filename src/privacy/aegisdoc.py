@@ -93,6 +93,7 @@ _PRIVATE_NETWORKS = tuple(
 )
 _IPV6_CANDIDATE = re.compile(r"(?<![\w:.])[0-9a-f:.]{2,45}(?![\w:.])", re.IGNORECASE)
 _IPV6_UNIQUE_LOCAL = IPv6Network("fc00::/7")
+_CONNECTOR_GAP_RE = re.compile(r"^(?:[\s,;/\-–—]|y|de|del|la|las|los)+$", re.IGNORECASE)
 
 
 def _is_internal_ipv6(value: str) -> bool:
@@ -109,10 +110,8 @@ def _looks_like_phone(candidate: str, full_text: str = "", start: int = 0) -> bo
     digits = re.sub(r"\D", "", candidate)
     if len(digits) < 7 or len(digits) > 15:
         return False
-    # Evita fechas compactas tipo 08112023 o códigos puramente numéricos de 8 dígitos sin prefijo/separador
     if re.fullmatch(r"\d{8}", digits) and ("-" not in candidate and " " not in candidate and "+" not in candidate):
         return False
-    # Evita números de expediente/radicado con formato AAAA-NNNNNN o precedidos por etiqueta de asunto/expediente
     if re.fullmatch(r"(?:19|20)\d{2}-\d{4,8}", candidate.strip()):
         return False
     if full_text:
@@ -269,6 +268,18 @@ class AegisDoc:
                 spans[-1] = (previous_start, max(previous_end, end), previous_name)
             else:
                 spans.append((start, end, name))
+
+        # Fusiona spans adyacentes del mismo tipo separados solo por conectores cortos/comas.
+        merged_spans: list[tuple[int, int, str]] = []
+        for start, end, name in spans:
+            if merged_spans:
+                prev_start, prev_end, prev_name = merged_spans[-1]
+                gap = text[prev_end:start]
+                if prev_name == name and _CONNECTOR_GAP_RE.fullmatch(gap):
+                    merged_spans[-1] = (prev_start, end, prev_name)
+                    continue
+            merged_spans.append((start, end, name))
+        spans = merged_spans
 
         parts: list[str] = []
         counts: Counter[str] = Counter()
