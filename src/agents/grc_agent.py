@@ -33,6 +33,14 @@ def _literal(text: str) -> str:
     return re.sub(r"([\\\[\]\x60*_!~])", r"\\\1", escape(plain))
 
 
+def _clean_md_block(text: str) -> str:
+    """Limpia HTML peligroso y saltos excesivos preservando Markdown válido (tablas, listas, encabezados)."""
+    cleaned = re.sub(r"(?is)<(script|style|iframe|object|embed)[^>]*>.*?</\1>", "", text)
+    cleaned = cleaned.replace("&lt;br&gt;", " ").replace("<br>", " ")
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 def _build_markdown_report(state: SecurityState, scope_clean: str, ordered: list[Finding]) -> str:
     counts = Counter(finding["severity"] for finding in ordered)
     by_category = Counter(finding["category"] for finding in ordered)
@@ -56,7 +64,7 @@ def _build_markdown_report(state: SecurityState, scope_clean: str, ordered: list
 
     summary = state["artifacts"].get("grc_analysis") or state["artifacts"].get("report_analysis")
     if summary:
-        lines.extend(("", "## Estrategia y síntesis GRC", "", f"> {_literal(summary)}"))
+        lines.extend(("", "## Estrategia y síntesis GRC", "", _clean_md_block(summary)))
 
     lines.extend(("", "## Hallazgos consolidados", ""))
     if not ordered:
@@ -66,7 +74,7 @@ def _build_markdown_report(state: SecurityState, scope_clean: str, ordered: list
             (
                 f"### {idx}. {_literal(finding['title'])}",
                 "",
-                f"- Agente / Área: {_literal(finding['agent'])} ({_literal(finding['category'])})",
+                f"- Agente / Área: `{finding['agent']}` ({finding['category']})",
                 f"- Severidad: {_SEVERITY_LABELS[finding['severity']]}",
                 f"- Observación: {_literal(finding['description'])}",
                 f"- Evidencia saneada: {_literal(finding['evidence_sanitized'])}",
@@ -138,6 +146,12 @@ def run_grc(state: SecurityState, runtime: AgentRuntime, *, generate_report: boo
         key=lambda item: _SEVERITIES.index(item["severity"]),
     )
     if generate_report:
-        updated["artifacts"]["final_report_md"] = _build_markdown_report(updated, scope_clean, ordered)
+        return {
+            **updated,
+            "artifacts": {
+                **updated["artifacts"],
+                "final_report_md": _build_markdown_report(updated, scope_clean, ordered),
+            },
+        }
 
     return updated

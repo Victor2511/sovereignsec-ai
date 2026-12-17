@@ -16,6 +16,8 @@ __pycache__/
 data/chroma_db/
 data/dfir_cache/
 data/red_team_sessions.json
+data/ai_safety_sessions.json
+data/grc_sessions.json
 data/blue_team_sessions.json
 data/blue_team_sessions.json.tmp
 models/*.bin
