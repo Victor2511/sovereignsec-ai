@@ -4,6 +4,7 @@ from hashlib import sha256
 
 from src.agents._common import AgentRuntime
 from src.agents._document_skills import enrich_document
+from src.observability.tracing import document_agent
 from src.services.report_service import _literal as _literal  # Compatibilidad con src.red_team.reporting
 from src.services.report_service import order_findings, render_security_report
 from src.state.security_state import Finding, SecurityState
@@ -17,6 +18,7 @@ _REDACTION = FindingRule(
 )
 
 
+@document_agent("report")
 def run_report(state: SecurityState, runtime: AgentRuntime) -> SecurityState:
     def sanitize(value: str) -> str:
         return runtime.aegisdoc.sanitize(value).sanitized_context

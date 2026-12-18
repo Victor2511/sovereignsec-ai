@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from src.intelligence.embeddings import embed
+from src.observability.tracing import observe
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.profile_manager import PROJECT_ROOT, RuntimeProfile
 
@@ -23,6 +24,7 @@ class Prediction:
 class DocumentClassifier:
     def __init__(self, profile: RuntimeProfile, *, root: Path = PROJECT_ROOT):
         self._loaded = load_document_model(profile, root)
+        self._profile = profile.name
 
     @property
     def status(self) -> str:
@@ -33,6 +35,12 @@ class DocumentClassifier:
         return self._loaded.version
 
     def classify(self, text: str) -> Prediction:
+        with observe("classifier", self._profile, version=self.version) as outcome:
+            result = self._classify(text)
+            outcome.status = result.status
+            return result
+
+    def _classify(self, text: str) -> Prediction:
         loaded = self._loaded
         if loaded.model is None:
             return Prediction(loaded.status, loaded.version)

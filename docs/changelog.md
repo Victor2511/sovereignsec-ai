@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- Se añadió [auditoría documental opcional](fase-9-observabilidad.md) con trazas por llamada de GRC y Report, métricas de skills y resultados por versión del clasificador.
+
 - Se añadió el [piloto de clasificación documental](fase-8-entrenamiento-documental.md) con datos sintéticos, entrenamiento reproducible y evaluación frente a reglas y centroides. El modelo permanece desactivado.
 
 - Se añadió la [capa de inferencia documental opcional](fase-7-deep-learning.md) con verificación de pesos locales y el comando `classify-document`. Permanece desactivada por defecto.

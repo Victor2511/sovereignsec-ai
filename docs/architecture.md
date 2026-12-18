@@ -16,4 +16,6 @@ La [fase 7](fase-7-deep-learning.md) incorpora inferencia documental opcional en
 
 La [fase 8](fase-8-entrenamiento-documental.md) añade entrenamiento y evaluación fuera del flujo de ejecución del MVP. El experimento reutiliza el clasificador de la fase 7 con un registro de modelos aislado en `outputs/documental_v1/`.
 
+La [fase 9](fase-9-observabilidad.md) incorpora `src/observability/`. Cada invocación de GRC o Report comparte una traza con sus skills. El clasificador registra el estado y la versión del modelo. La auditoría se activa en `config/logging.yaml` y queda fuera de `SecurityState`.
+
 Documentación de diseño modular, contratos de estado (`SecurityState`), módulo transversal **AegisDoc**, perfiles `full`/`lite` y política híbrida controlada de inferencia (`llm_client.py`).

@@ -4,6 +4,7 @@ from hashlib import sha256
 
 from src.agents._common import AgentRuntime
 from src.agents._document_skills import enrich_document
+from src.observability.tracing import document_agent
 from src.services.report_service import order_findings, render_grc_report
 from src.state.security_state import Finding, SecurityState
 from src.tools._findings import FindingRule
@@ -18,6 +19,7 @@ _GOVERNANCE_GAP = FindingRule(
 )
 
 
+@document_agent("grc")
 def run_grc(state: SecurityState, runtime: AgentRuntime, *, generate_report: bool = True) -> SecurityState:
     def sanitize(value: str) -> str:
         return runtime.aegisdoc.sanitize(value).sanitized_context
