@@ -80,6 +80,10 @@ def test_compiles_and_runs_complete_graph(name, expected_peak, capacity, runtime
     }
     assert {"blue_team_sigma_yml", "blue_team_yara", "final_report_md"} <= result["artifacts"].keys()
     assert "## Anexo técnico" in result["artifacts"]["final_report_md"]
+    for agent in ("grc", "report"):
+        assert result["artifacts"][f"{agent}_summary"].startswith("Hallazgo 1 · ")
+        assert int(result["artifacts"][f"{agent}_title_word_count"]) > 0
+    assert result["artifacts"]["final_report_md"].count("### Hallazgos prioritarios") == 1
     assert not result["errors"]
     for private in ("contacto@example.test", "10.14.2.7", "analista@example.test"):
         assert private not in json.dumps(result)

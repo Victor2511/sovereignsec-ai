@@ -6,6 +6,7 @@ from html import escape
 import re
 
 from src.agents._common import AgentRuntime
+from src.agents._document_skills import enrich_document
 from src.state.security_state import Finding, SecurityState
 from src.tools._findings import FindingRule
 
@@ -61,6 +62,11 @@ def _build_markdown_report(state: SecurityState, scope_clean: str, ordered: list
     if by_category:
         breakdown = ", ".join(f"{cat}: {cnt}" for cat, cnt in sorted(by_category.items()))
         lines.append(f"- Distribución por área/categoría: {_literal(breakdown)}")
+
+    priorities = state["artifacts"].get("grc_summary")
+    if priorities:
+        lines.extend(("", "### Hallazgos prioritarios", ""))
+        lines.extend(f"- {_literal(entry)}" for entry in priorities.splitlines())
 
     summary = state["artifacts"].get("grc_analysis") or state["artifacts"].get("report_analysis")
     if summary:
@@ -145,6 +151,7 @@ def run_grc(state: SecurityState, runtime: AgentRuntime, *, generate_report: boo
         updated["findings"],
         key=lambda item: _SEVERITIES.index(item["severity"]),
     )
+    enrich_document(runtime, "grc", ordered, updated["artifacts"])
     if generate_report:
         return {
             **updated,

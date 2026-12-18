@@ -13,6 +13,7 @@ from src.state.security_state import ProfileType
 from .executor import SkillExecutor
 from .permissions import SkillPermissions
 from .registry import SkillRegistry
+from .shared.summarize import Summarize
 from .shared.word_count import WordCount
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
@@ -62,7 +63,7 @@ def _read(path: Path):
 
 def load_executor(config_dir: Path = CONFIG_DIR) -> SkillExecutor:
     """Construye una instantánea completa o falla antes de publicar permisos."""
-    registry = SkillRegistry([WordCount()])
+    registry = SkillRegistry([WordCount(), Summarize()])
     try:
         catalog = _Catalog.model_validate(_read(config_dir / "skills.yaml")).skills
         agents = _Assignments.model_validate(_read(config_dir / "agents.yaml")).agents

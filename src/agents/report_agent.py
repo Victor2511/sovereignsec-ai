@@ -6,6 +6,7 @@ from hashlib import sha256
 from html import escape
 
 from src.agents._common import AgentRuntime
+from src.agents._document_skills import enrich_document
 from src.state.security_state import Finding, SecurityState
 from src.tools._findings import FindingRule
 
@@ -61,6 +62,7 @@ def run_report(state: SecurityState, runtime: AgentRuntime) -> SecurityState:
     )
     counts = Counter(finding["severity"] for finding in updated["findings"])
     ordered = sorted(updated["findings"], key=lambda finding: _SEVERITIES.index(finding["severity"]))
+    enrich_document(runtime, "report", ordered, updated["artifacts"])
     lines = [
         "# Informe de seguridad", "", "## Resumen ejecutivo", "",
         f"- Alcance evaluado: {_literal(scope)}",
@@ -68,6 +70,10 @@ def run_report(state: SecurityState, runtime: AgentRuntime) -> SecurityState:
         f"- Total de hallazgos: {len(ordered)}",
     ]
     lines.extend(f"- Severidad {_SEVERITY_LABELS[level]}: {counts[level]}" for level in _SEVERITIES if counts[level])
+    priorities = updated["artifacts"].get("report_summary")
+    if priorities:
+        lines.extend(("", "### Hallazgos prioritarios", ""))
+        lines.extend(f"- {_literal(entry)}" for entry in priorities.splitlines())
     summary = updated["artifacts"].get("report_analysis")
     if summary:
         lines.extend(("", "### Síntesis asistida", "", f"> {_literal(summary)}"))

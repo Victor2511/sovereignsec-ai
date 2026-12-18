@@ -3,3 +3,6 @@ skills:
   shared.word_count:
     enabled: true
     profiles: [lite, full]
+  shared.summarize:
+    enabled: true
+    profiles: [lite, full]

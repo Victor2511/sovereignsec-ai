@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from src.privacy.aegisdoc import AegisDoc, Sensitivity
 from src.runtime.llm_client import ExternalInferenceBlocked, InferenceError
 from src.runtime.profile_manager import RuntimeProfile
+from src.skills import SkillExecutor, load_executor
 from src.state.security_state import Finding, SecurityState
 
 if TYPE_CHECKING:
@@ -25,6 +27,11 @@ class AgentRuntime:
     store: ChromaStore
     llm: LLMClient | None
     aegisdoc: AegisDoc = field(default_factory=AegisDoc)
+
+    @cached_property
+    def document_skills(self) -> SkillExecutor:
+        """Comparte una misma configuración durante la vida del runtime."""
+        return load_executor()
 
     def complete(
         self,
