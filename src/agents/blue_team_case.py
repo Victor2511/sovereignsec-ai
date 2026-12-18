@@ -1,7 +1,7 @@
 """API estable del caso Blue Team para CLI, Streamlit y consumidores Python."""
 
 from src.agents.blue_team_agent import build_detection_artifacts
-from src.runtime.llm_client import LLMClient
+from src.intelligence.llm import LLMClient
 from src.services.blue_team.evidence import add_case_evidence
 from src.services.blue_team.memory import memory_plugins_for_question
 from src.services.blue_team.models import CaseAnswer, CaseMode

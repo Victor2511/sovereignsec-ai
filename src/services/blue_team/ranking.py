@@ -4,7 +4,7 @@ import json
 import re
 from dataclasses import replace
 
-from src.runtime.llm_client import ExternalInferenceBlocked, InferenceError, LLMClient
+from src.intelligence.llm import ExternalInferenceBlocked, InferenceError, LLMClient
 from src.tools.endpoint_image import LABELS as ENDPOINT_LABELS
 
 from .models import CaseAnswer

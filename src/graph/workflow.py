@@ -2,14 +2,13 @@
 
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
-from typing import Literal, NotRequired, cast
+from typing import Literal, cast
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langsmith import tracing_context
 
-from src.agents._common import AgentRuntime
 from src.agents.aegis_agent import run_aegis_agent
 from src.agents.ai_safety_agent import run_ai_safety
 from src.agents.blue_team_agent import run_blue_team
@@ -18,11 +17,11 @@ from src.agents.grc_agent import run_grc
 from src.agents.red_team_agent import run_red_team
 from src.agents.report_agent import run_report
 from src.core import BaseAgent
-from src.intelligence.llm import LLMClient
-from src.intelligence.rag import interleave_controls, retrieve_controls
-from src.memory.chroma_store import ChromaStore
-from src.privacy.aegisdoc import AegisDoc
-from src.runtime.profile_manager import RuntimeProfile, load_profile
+from src.graph.nodes import parallel_node
+from src.graph.reducers import join_nodes
+from src.intelligence.rag import retrieve_controls
+from src.runtime.dependencies import AgentRuntime, create_runtime
+from src.runtime.profile_manager import load_profile
 from src.state.security_state import ProfileType, SecurityState
 from src.tools.pcap_ingestor import CAPTURE_SUFFIXES
 
@@ -48,22 +47,6 @@ class Evidence:
     filename: str = "manifest.yaml"
 
 
-class _ParallelState(SecurityState):
-    red_team_result: NotRequired[SecurityState]
-    blue_team_result: NotRequired[SecurityState]
-    cloud_sec_result: NotRequired[SecurityState]
-    ai_safety_result: NotRequired[SecurityState]
-
-
-def create_runtime(profile: RuntimeProfile) -> AgentRuntime:
-    aegisdoc = AegisDoc()
-    try:
-        llm = LLMClient(profile, aegisdoc=aegisdoc)
-    except ValueError:
-        llm = None
-    return AgentRuntime(profile=profile, store=ChromaStore(profile=profile), llm=llm, aegisdoc=aegisdoc)
-
-
 def _initial_state(target_scope: str, profile: ProfileType) -> SecurityState:
     return {
         "session_id": uuid4().hex,
@@ -78,45 +61,6 @@ def _initial_state(target_scope: str, profile: ProfileType) -> SecurityState:
         "artifacts": {},
         "errors": [],
     }
-
-
-def _parallel_node(name: str, run_agent: BaseAgent):
-    def run(state: SecurityState) -> dict[str, SecurityState]:
-        return {f"{name}_result": run_agent(state)}
-
-    return run
-
-
-def _join_nodes(names: list[str], top_k: int):
-    def merge(state: _ParallelState) -> dict:
-        original_artifacts = state["artifacts"]
-        findings = {finding["id"]: finding for finding in state["findings"]}
-        artifacts = dict(original_artifacts)
-        errors = list(state["errors"])
-        redactions = list(state["redaction_log"])
-        controls = [state["retrieved_controls"]]
-        sensitive = state["contains_sensitive_data"]
-        results = cast(dict[str, SecurityState], state)
-        for name in names:
-            result = results[f"{name}_result"]
-            findings.update((finding["id"], finding) for finding in result["findings"])
-            artifacts.update(
-                (key, value) for key, value in result["artifacts"].items() if original_artifacts.get(key) != value
-            )
-            errors.extend(result["errors"])
-            redactions.extend(result["redaction_log"])
-            controls.append(result["retrieved_controls"])
-            sensitive |= result["contains_sensitive_data"]
-        return {
-            "findings": list(findings.values()),
-            "artifacts": artifacts,
-            "errors": list(dict.fromkeys(errors)),
-            "redaction_log": list(dict.fromkeys(redactions)),
-            "contains_sensitive_data": sensitive,
-            "retrieved_controls": interleave_controls(controls, top_k=top_k),
-        }
-
-    return merge
 
 
 def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGraph:
@@ -180,9 +124,9 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
             batch = names[start:start + capacity]
             barrier = f"merge_{batch[-1]}"
             for name in batch:
-                graph.add_node(name, _parallel_node(name, domain_agents[name]))
+                graph.add_node(name, parallel_node(name, domain_agents[name]))
                 graph.add_edge(previous, name)
-            graph.add_node(barrier, _join_nodes(batch, runtime.profile.rag_top_k))
+            graph.add_node(barrier, join_nodes(batch, runtime.profile.rag_top_k))
             graph.add_edge(batch, barrier)
             previous = barrier
 

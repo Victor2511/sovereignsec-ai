@@ -16,12 +16,9 @@ if not __package__:
     if project_root not in sys.path:
         sys.path.insert(0, project_root)
 
-from src.agents._common import AgentRuntime
 from src.agents.aegis_agent import run_aegis_agent
-from src.memory.chroma_store import ChromaStore
 from src.memory.session_store import SessionStoreError
-from src.privacy.aegisdoc import AegisDoc
-from src.runtime.llm_client import LLMClient
+from src.runtime.dependencies import create_runtime
 from src.runtime.profile_manager import load_profile
 from src.state.security_state import ProfileType, SecurityState
 from src.ui.ai_safety import show_ai_safety
@@ -379,20 +376,9 @@ def _show_aegisdoc_panel() -> str:
             try:
                 with st.spinner("Extrayendo texto y ejecutando AegisAgent…"):
                     active_profile = cast(ProfileType, profile)
-                    profile_cfg = load_profile(active_profile)
-                    aegis = AegisDoc()
-                    try:
-                        llm = LLMClient(profile_cfg, aegisdoc=aegis)
-                    except ValueError:
-                        llm = None
-                    runtime = AgentRuntime(
-                        profile=profile_cfg,
-                        store=ChromaStore(profile=profile_cfg),
-                        llm=llm,
-                        aegisdoc=aegis,
-                    )
+                    runtime = create_runtime(load_profile(active_profile))
 
-                    base_redaction = aegis.sanitize(
+                    base_redaction = runtime.aegisdoc.sanitize(
                         combined_body,
                         sensitivity="internal",
                         preserve_network_addresses=preserve_ips,

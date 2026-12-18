@@ -18,4 +18,4 @@ La [fase 8](fase-8-entrenamiento-documental.md) añade entrenamiento y evaluaci�
 
 La [fase 9](fase-9-observabilidad.md) incorpora `src/observability/`. Cada invocación de GRC o Report comparte una traza con sus skills. El clasificador registra el estado y la versión del modelo. La auditoría se activa en `config/logging.yaml` y queda fuera de `SecurityState`.
 
-Documentación de diseño modular, contratos de estado (`SecurityState`), módulo transversal **AegisDoc**, perfiles `full`/`lite` y política híbrida controlada de inferencia (`llm_client.py`).
+La [fase 10](fase-10-cierre.md) cierra la migración con la fábrica compartida de `runtime/dependencies.py`, los adaptadores de ramas de `graph/nodes.py` y la consolidación de `graph/reducers.py`. El cliente de inferencia reside en `intelligence/llm/` y mantiene la ruta anterior para consumidores existentes.

@@ -11,11 +11,9 @@ from uuid import uuid4
 
 import streamlit as st
 
-from src.agents._common import AgentRuntime
 from src.agents.ai_safety_agent import run_ai_safety
-from src.memory.chroma_store import ChromaStore
 from src.privacy.aegisdoc import AegisDoc
-from src.runtime.llm_client import LLMClient
+from src.runtime.dependencies import AgentRuntime, create_runtime
 from src.runtime.profile_manager import load_profile
 from src.services.session_service import (
     SCREENSHOT_STAMP_RE as _SCREENSHOT_STAMP_RE,
@@ -303,13 +301,7 @@ def _build_session_report_md(session: dict[str, Any], aegis: AegisDoc) -> str:
 
 
 def _build_runtime(profile_name: ProfileType) -> AgentRuntime:
-    profile = load_profile(profile_name)
-    aegis = AegisDoc()
-    try:
-        llm = LLMClient(profile, aegisdoc=aegis)
-    except ValueError:
-        llm = None
-    return AgentRuntime(profile=profile, store=ChromaStore(profile=profile), llm=llm, aegisdoc=aegis)
+    return create_runtime(load_profile(profile_name))
 
 
 def _base_state(profile_name: ProfileType, scope: str, raw_text: str, aegis: AegisDoc) -> SecurityState:

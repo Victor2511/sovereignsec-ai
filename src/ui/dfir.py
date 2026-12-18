@@ -18,7 +18,7 @@ from src.agents.blue_team_case import (
     render_case_report,
 )
 from src.privacy.aegisdoc import AegisDoc
-from src.runtime.llm_client import LLMClient
+from src.intelligence.llm import LLMClient
 from src.runtime.profile_manager import load_environment, load_profile
 from src.tools.capture_forensics import analyze_capture
 from src.tools.dfir_evidence import EvidenceBuilder, clean_text

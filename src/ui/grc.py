@@ -6,11 +6,9 @@ from uuid import uuid4
 
 import streamlit as st
 
-from src.agents._common import AgentRuntime
 from src.agents.grc_agent import run_grc
-from src.memory.chroma_store import ChromaStore
 from src.privacy.aegisdoc import AegisDoc
-from src.runtime.llm_client import LLMClient
+from src.runtime.dependencies import AgentRuntime, create_runtime
 from src.runtime.profile_manager import load_profile
 from src.services.session_service import SessionService, serialize_state as _serialize_state
 from src.state.security_state import Finding, ProfileType, SecurityState
@@ -19,13 +17,7 @@ from src.ui.design import page_intro, panel_title
 
 
 def _build_runtime(profile_name: ProfileType) -> AgentRuntime:
-    profile = load_profile(profile_name)
-    aegis = AegisDoc()
-    try:
-        llm = LLMClient(profile, aegisdoc=aegis)
-    except ValueError:
-        llm = None
-    return AgentRuntime(profile=profile, store=ChromaStore(profile=profile), llm=llm, aegisdoc=aegis)
+    return create_runtime(load_profile(profile_name))
 
 
 def _collect_findings_from_session() -> list[Finding]:

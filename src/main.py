@@ -16,7 +16,8 @@ from src.agents.red_team_agent import analyze_exports, audit_exports, load_scope
 from src.red_team.advisor import answer_review
 from src.red_team.executor.tool_manager import check_kali_tools
 from src.red_team.tools import FORMATS
-from src.graph.workflow import EVIDENCE_LABELS, Evidence, build_workflow, create_runtime, run_workflow
+from src.graph.workflow import EVIDENCE_LABELS, Evidence, build_workflow, run_workflow
+from src.runtime.dependencies import create_runtime
 from src.runtime.profile_manager import load_profile
 from src.tools.endpoint_image import analyze_endpoint_image
 from src.tools.capture_forensics import analyze_capture

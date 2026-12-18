@@ -11,6 +11,8 @@ Plataforma autónoma y soberana de ciberseguridad ofensiva, defensiva (SOC), seg
 2. Instala dependencias: `pip install -r requirements.txt`
 3. Ejecuta las pruebas base: `pytest`
 
+Consulta el [cierre de la migración](docs/fase-10-cierre.md) para revisar las rutas compatibles, los resultados de las pruebas y las limitaciones.
+
 ## Consola y CLI
 
 La [auditoría documental de la fase 9](docs/fase-9-observabilidad.md) es local y está desactivada por defecto. Consulta su estado y las métricas guardadas con `python -m src.observability.metrics`.
@@ -121,28 +123,25 @@ La opción `--native-upx` de la CLI (o `DFIR_NATIVE_UPX=1` en el servidor de Str
 
 Para analizar una captura guardada, ejecuta `python -m src.main run --profile lite --evidence-file captura.pcapng` o selecciónala en **Registros SOC** en Streamlit. Se admiten PCAP, PCAPNG y logs de texto, JSON, JSONL o CSV de hasta 25 MiB. La ingesta analiza hasta 5000 paquetes por defecto, agrega bytes declarados por flujo y muestra el resumen redactado en **Privacidad**. La inspección DNS y HTTP cubre mensajes completos disponibles en un paquete. En HTTP se conservan el método, el host, una ruta generalizada y la familia del User-Agent.
 
-Construye un `AgentRuntime` con el perfil del estado, un `ChromaStore` inicializado con el catálogo y un `LLMClient` del mismo perfil. Cada agente devuelve un nuevo `SecurityState` con los hallazgos, controles y artefactos correspondientes.
+Usa `create_runtime` con el perfil del estado e inicializa el catálogo. Si la configuración del proveedor es inválida, el runtime permite continuar sin inferencia. Cada agente devuelve un nuevo `SecurityState` con los hallazgos, controles y artefactos correspondientes.
 
 ```python
-from src.agents._common import AgentRuntime
 from src.agents.cloud_sec_agent import run_cloud_sec
 from src.agents.report_agent import run_report
-from src.memory.chroma_store import ChromaStore
-from src.runtime.llm_client import LLMClient
+from src.runtime.dependencies import create_runtime
 from src.runtime.profile_manager import load_profile
 from src.state.security_state import SecurityState
 
 
 def report_iac(state: SecurityState, content: str, filename: str) -> str:
     profile = load_profile(state["profile"])
-    store = ChromaStore(profile=profile)
-    store.seed_baseline_controls()
-    runtime = AgentRuntime(profile=profile, store=store, llm=LLMClient(profile))
+    runtime = create_runtime(profile)
+    runtime.store.seed_baseline_controls()
     reviewed = run_cloud_sec(state, runtime, filename=filename, source=content)
     return run_report(reviewed, runtime)["artifacts"]["final_report_md"]
 ```
 
-`run_red_team()` revisa cabeceras e inventarios HTTP ya capturados. El inventario acepta líneas como `GET /metrics 200`. `run_blue_team()` acepta eventos de texto o JSON por línea y genera artefactos Sigma/YARA cuando encuentra las señales correspondientes. Pasa los eventos con `logs=` para conservar la correlación por fuente en memoria. `run_ai_safety_grc()` revisa el contexto saneado y recupera referencias normativas. El modelo recibe observaciones resumidas y redactadas, con los límites de contexto y recuperación del perfil.
+`run_red_team()` revisa cabeceras e inventarios HTTP ya capturados. El inventario acepta líneas como `GET /metrics 200`. `run_blue_team()` acepta eventos de texto o JSON por línea y genera artefactos Sigma/YARA cuando encuentra las señales correspondientes. Pasa los eventos con `logs=` para conservar la correlación por fuente en memoria. `run_ai_safety()` revisa el contexto saneado y `run_grc()` consolida los hallazgos y las referencias normativas. El modelo recibe observaciones resumidas y redactadas, con los límites de contexto y recuperación del perfil.
 
 ### Auditoría de exportaciones con Red Team
 
