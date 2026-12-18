@@ -1,6 +1,5 @@
 """Grafo de análisis pasivo y consolidación de informes para ambos perfiles."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import zip_longest
 from pathlib import PureWindowsPath
@@ -19,6 +18,7 @@ from src.agents.cloud_sec_agent import run_cloud_sec
 from src.agents.grc_agent import run_grc
 from src.agents.red_team_agent import run_red_team
 from src.agents.report_agent import run_report
+from src.core import BaseAgent
 from src.memory.chroma_store import ChromaStore
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.llm_client import LLMClient
@@ -80,7 +80,7 @@ def _initial_state(target_scope: str, profile: ProfileType) -> SecurityState:
     }
 
 
-def _parallel_node(name: str, run_agent: Callable[[SecurityState], SecurityState]):
+def _parallel_node(name: str, run_agent: BaseAgent):
     def run(state: SecurityState) -> dict[str, SecurityState]:
         return {f"{name}_result": run_agent(state)}
 
@@ -146,7 +146,7 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
             "retrieved_controls": [runtime.aegisdoc.sanitize(control).sanitized_context for control in controls],
         }
 
-    domain_agents: dict[str, Callable[[SecurityState], SecurityState]] = {
+    domain_agents: dict[str, BaseAgent] = {
         "red_team": lambda state: run_red_team(
             state, runtime, snapshot=state["sanitized_context"] if evidence.kind == "http" else "",
         ),
