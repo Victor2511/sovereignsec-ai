@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- Se reorganizaron los [servicios del caso Blue Team](fase-5-caso-blue-team.md) y se conservaron las rutas públicas utilizadas por la CLI y Streamlit.
+
 - Se separaron los [servicios de informes y sesiones](fase-4-servicios-sesiones.md). Los cuatro historiales usan almacenamiento JSON con escritura atómica y migración que conserva los archivos originales.
 
 - GRC y Report integran [resumen y conteo documental](fase-3-skills-documentales.md) con referencias al detalle del informe y permisos independientes.

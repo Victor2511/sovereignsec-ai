@@ -8,4 +8,6 @@ La [fase 3](fase-3-skills-documentales.md) conecta GRC y Report al ejecutor para
 
 La [fase 4](fase-4-servicios-sesiones.md) separa la composición de informes y la gestión de sesiones. Los historiales se guardan en `data/sessions/` y se importan desde las rutas anteriores al primer uso.
 
+La [fase 5](fase-5-caso-blue-team.md) mantiene la API de `blue_team_case.py` para la CLI y Streamlit y separa la gestión de evidencias, las consultas, la ordenación de referencias y los informes en `src/services/blue_team/`.
+
 Documentación de diseño modular, contratos de estado (`SecurityState`), módulo transversal **AegisDoc**, perfiles `full`/`lite` y política híbrida controlada de inferencia (`llm_client.py`).
