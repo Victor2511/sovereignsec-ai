@@ -14,4 +14,6 @@ La [fase 6](fase-6-intelligence.md) separa la inferencia LLM, los embeddings loc
 
 La [fase 7](fase-7-deep-learning.md) incorpora inferencia documental opcional en CPU con pesos locales y activación explícita para el perfil full. El flujo del MVP no depende del clasificador.
 
+La [fase 8](fase-8-entrenamiento-documental.md) añade entrenamiento y evaluación fuera del flujo de ejecución del MVP. El experimento reutiliza el clasificador de la fase 7 con un registro de modelos aislado en `outputs/documental_v1/`.
+
 Documentación de diseño modular, contratos de estado (`SecurityState`), módulo transversal **AegisDoc**, perfiles `full`/`lite` y política híbrida controlada de inferencia (`llm_client.py`).

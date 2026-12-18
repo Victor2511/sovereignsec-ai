@@ -13,7 +13,7 @@ Plataforma autónoma y soberana de ciberseguridad ofensiva, defensiva (SOC), seg
 
 ## Consola y CLI
 
-El [clasificador documental opcional](docs/fase-7-deep-learning.md) está desactivado por defecto. Consulta su estado con `python -m src.main classify-document --profile full`. Esta entrega no incluye pesos entrenados.
+El [clasificador documental opcional](docs/fase-7-deep-learning.md) está desactivado por defecto. Consulta su estado con `python -m src.main classify-document --profile full`. La [fase 8](docs/fase-8-entrenamiento-documental.md) permite reproducir el entrenamiento sintético en CPU. Los pesos experimentales quedan fuera del MVP.
 
 Ejecuta estos comandos desde la raíz del proyecto.
 
