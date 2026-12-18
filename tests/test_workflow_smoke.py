@@ -131,6 +131,7 @@ def test_cli_checks_configuration_and_runs_without_a_configured_provider(tmp_pat
 
 def test_streamlit_aegis_profile_redaction_download_and_reset(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("src.memory.session_store.DATA_DIR", tmp_path / "data")
     monkeypatch.setenv("CHROMA_PERSIST_DIR", str(tmp_path / "chroma"))
     monkeypatch.setenv("LLM_PROVIDER", "invalid-provider-for-test")
     path = Path(__file__).resolve().parents[1] / "src" / "ui" / "app.py"

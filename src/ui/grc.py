@@ -1,9 +1,6 @@
 """Vista del agente GRC líder: consolidación transversal, cumplimiento, reportes y chat."""
 
 from datetime import datetime
-import json
-from pathlib import Path
-import re
 from typing import Any
 from uuid import uuid4
 
@@ -15,15 +12,10 @@ from src.memory.chroma_store import ChromaStore
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.llm_client import LLMClient
 from src.runtime.profile_manager import load_profile
+from src.services.session_service import SessionService, serialize_state as _serialize_state
 from src.state.security_state import Finding, ProfileType, SecurityState
 from src.ui.design import page_intro, panel_title
 
-_PERSIST_FILE = Path(__file__).resolve().parents[2] / "data" / "grc_sessions.json"
-
-
-def _normalize_md(text: str) -> str:
-    cleaned = re.sub(r"\n{3,}", "\n\n", text)
-    return cleaned.strip()
 
 
 def _build_runtime(profile_name: ProfileType) -> AgentRuntime:
@@ -52,103 +44,10 @@ def _collect_findings_from_session() -> list[Finding]:
     return collected
 
 
-def _serialize_state(state: SecurityState | None) -> dict[str, Any] | None:
-    """Convierte SecurityState a un diccionario JSON-serializable para persistir en disco."""
-    if not isinstance(state, dict):
-        return None
-    return {
-        "session_id": state.get("session_id", ""),
-        "profile": state.get("profile", "full"),
-        "target_scope": state.get("target_scope", ""),
-        "raw_input_summary": state.get("raw_input_summary", ""),
-        "sanitized_context": state.get("sanitized_context", ""),
-        "contains_sensitive_data": bool(state.get("contains_sensitive_data", False)),
-        "redaction_log": list(state.get("redaction_log", [])),
-        "retrieved_controls": list(state.get("retrieved_controls", [])),
-        "findings": list(state.get("findings", [])),
-        "artifacts": dict(state.get("artifacts", {})),
-        "errors": list(state.get("errors", [])),
-    }
-
-
-def _load_persisted_sessions(aegis: AegisDoc, profile_name: ProfileType) -> tuple[dict[str, dict[str, Any]], str] | None:
-    """Carga sesiones GRC guardadas en disco si existen y son válidas."""
-    if not _PERSIST_FILE.is_file():
-        return None
-    try:
-        payload = json.loads(_PERSIST_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return None
-    if not isinstance(payload, dict):
-        return None
-    raw_sessions = payload.get("sessions")
-    if not isinstance(raw_sessions, dict) or not raw_sessions:
-        return None
-
-    restored: dict[str, dict[str, Any]] = {}
-    for sid, item in raw_sessions.items():
-        if not isinstance(sid, str) or not isinstance(item, dict):
-            continue
-        msgs: list[dict[str, str]] = []
-        for m in item.get("messages", []):
-            if isinstance(m, dict) and m.get("role") in ("user", "assistant"):
-                clean_txt = aegis.sanitize(str(m.get("content", "")), sensitivity="public").sanitized_context
-                msgs.append({"role": m["role"], "content": _normalize_md(clean_txt)})
-        scope_clean = aegis.sanitize(
-            str(item.get("scope") or "Evaluación integral SovereignSec AI"),
-            sensitivity="public",
-        ).sanitized_context
-        last_res = _serialize_state(item.get("last_result"))
-        if last_res is not None:
-            last_res["profile"] = profile_name
-        restored[sid] = {
-            "title": str(item.get("title") or f"Sesión GRC {sid}"),
-            "scope": scope_clean,
-            "messages": msgs,
-            "last_result": last_res,
-        }
-
-    if not restored:
-        return None
-    active_id = str(payload.get("active_id") or "")
-    if active_id not in restored:
-        active_id = next(iter(restored))
-    return restored, active_id
-
-
-def _save_persisted_sessions(sessions: dict[str, dict[str, Any]], active_id: str, aegis: AegisDoc) -> None:
-    """Persiste las sesiones GRC en disco saneando textos antes de escribir."""
-    try:
-        _PERSIST_FILE.parent.mkdir(parents=True, exist_ok=True)
-        safe_sessions: dict[str, Any] = {}
-        for sid, item in sessions.items():
-            safe_msgs = [
-                {
-                    "role": m["role"],
-                    "content": _normalize_md(
-                        aegis.sanitize(str(m.get("content", "")), sensitivity="public").sanitized_context
-                    ),
-                }
-                for m in item.get("messages", [])
-            ]
-            safe_sessions[sid] = {
-                "title": str(item.get("title") or f"Sesión GRC {sid}"),
-                "scope": aegis.sanitize(str(item.get("scope") or ""), sensitivity="public").sanitized_context,
-                "messages": safe_msgs,
-                "last_result": _serialize_state(item.get("last_result")),
-            }
-        _PERSIST_FILE.write_text(
-            json.dumps({"active_id": active_id, "sessions": safe_sessions}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-    except Exception:
-        pass
-
-
 def _ensure_sessions(aegis: AegisDoc, profile_name: ProfileType) -> tuple[dict[str, dict[str, Any]], str]:
     """Inicializa el almacén de sesiones GRC cargando desde disco si hay historial previo."""
     if "grc_sessions" not in st.session_state:
-        loaded = _load_persisted_sessions(aegis, profile_name)
+        loaded = SessionService("grc").load_conversations(aegis, profile_name)
         if loaded is not None:
             st.session_state["grc_sessions"], st.session_state["grc_active_session"] = loaded
         else:
@@ -162,7 +61,7 @@ def _ensure_sessions(aegis: AegisDoc, profile_name: ProfileType) -> tuple[dict[s
                 }
             }
             st.session_state["grc_active_session"] = first_id
-            _save_persisted_sessions(
+            SessionService("grc").save_conversations(
                 st.session_state["grc_sessions"],
                 st.session_state["grc_active_session"],
                 aegis,
@@ -251,7 +150,7 @@ def show_grc(profile_name: ProfileType) -> None:
             st.session_state["grc_active_session"] = selected_id
             if sessions[selected_id].get("last_result") is not None:
                 st.session_state["grc_last_state"] = sessions[selected_id]["last_result"]
-            _save_persisted_sessions(sessions, selected_id, aegis_guard)
+            SessionService("grc").save_conversations(sessions, selected_id, aegis_guard)
             st.rerun()
 
         c_new, c_del = st.columns(2)
@@ -265,7 +164,7 @@ def show_grc(profile_name: ProfileType) -> None:
             }
             st.session_state["grc_active_session"] = new_id
             st.session_state.pop("grc_last_state", None)
-            _save_persisted_sessions(sessions, new_id, aegis_guard)
+            SessionService("grc").save_conversations(sessions, new_id, aegis_guard)
             st.rerun()
 
         if c_del.button("Borrar chat", key="grc_del_chat", width="stretch", icon=":material/delete:"):
@@ -273,12 +172,12 @@ def show_grc(profile_name: ProfileType) -> None:
                 sessions.pop(active_id, None)
                 next_id = next(iter(sessions))
                 st.session_state["grc_active_session"] = next_id
-                _save_persisted_sessions(sessions, next_id, aegis_guard)
+                SessionService("grc").save_conversations(sessions, next_id, aegis_guard)
             else:
                 sessions[active_id]["messages"] = []
                 sessions[active_id]["last_result"] = None
                 st.session_state.pop("grc_last_state", None)
-                _save_persisted_sessions(sessions, active_id, aegis_guard)
+                SessionService("grc").save_conversations(sessions, active_id, aegis_guard)
             st.rerun()
 
         st.divider()
@@ -296,7 +195,7 @@ def show_grc(profile_name: ProfileType) -> None:
             )
             if scope != session["scope"]:
                 session["scope"] = scope
-                _save_persisted_sessions(sessions, active_id, aegis_guard)
+                SessionService("grc").save_conversations(sessions, active_id, aegis_guard)
             st.caption(f"Hallazgos detectados en sesión para consolidar: **{len(base_state['findings'])}**")
             consolidate_btn = st.button(
                 "Consolidar hallazgos y generar reporte GRC",
@@ -320,7 +219,7 @@ def show_grc(profile_name: ProfileType) -> None:
                 session["last_result"] = serialized
                 st.session_state["grc_last_state"] = updated
                 base_state = updated
-                _save_persisted_sessions(sessions, active_id, aegis_guard)
+                SessionService("grc").save_conversations(sessions, active_id, aegis_guard)
             except Exception as exc:
                 st.error(f"Error al consolidar con el agente GRC: {exc}")
 
@@ -372,4 +271,4 @@ def show_grc(profile_name: ProfileType) -> None:
                 st.markdown(reply)
 
             session["messages"].append({"role": "assistant", "content": reply})
-            _save_persisted_sessions(sessions, active_id, aegis_guard)
+            SessionService("grc").save_conversations(sessions, active_id, aegis_guard)

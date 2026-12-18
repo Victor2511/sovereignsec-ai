@@ -2,7 +2,6 @@
 
 from datetime import datetime
 from io import BytesIO
-import json
 import os
 from pathlib import Path
 import re
@@ -18,6 +17,13 @@ from src.memory.chroma_store import ChromaStore
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.llm_client import LLMClient
 from src.runtime.profile_manager import load_profile
+from src.services.session_service import (
+    SCREENSHOT_STAMP_RE as _SCREENSHOT_STAMP_RE,
+    SessionService,
+    normalize_markdown_fences as _normalize_markdown_fences,
+    sanitize_attachment_name as _sanitize_attachment_name,
+    serialize_state as _serialize_result,
+)
 from src.state.security_state import ProfileType, SecurityState
 from src.ui.design import page_intro, panel_title
 
@@ -37,7 +43,6 @@ _PRESET_PROMPTS: dict[str, str] = {
 _IMAGE_EXTENSIONS = ("png", "jpg", "jpeg", "webp")
 _TEXT_EXTENSIONS = ("txt", "log", "json", "md", "yaml", "yml", "csv")
 _CHAT_EXTENSIONS = [*_IMAGE_EXTENSIONS, *_TEXT_EXTENSIONS]
-_PERSIST_FILE = Path(__file__).resolve().parents[2] / "data" / "ai_safety_sessions.json"
 
 _EXPLICIT_CLOSE_RE = re.compile(
     r"\b(?:cerrar(?:\s+el)?\s+caso|dar\s+por\s+cerrado|pasar\s+a\s+defensa|cierre\s+defensivo|"
@@ -64,9 +69,6 @@ _SECRET_KV_RE = re.compile(
 )
 _PROVIDER_KEY_RE = re.compile(
     r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bsk-[A-Za-z0-9_-]{16,}\b"
-)
-_SCREENSHOT_STAMP_RE = re.compile(
-    r"(?i)(captura(?:\s+de\s+pantalla)?|screenshot|img)[ _-]*(\d{4}[-_]\d{2}[-_]\d{2})[ _-]*(\d{6})"
 )
 
 
@@ -134,18 +136,6 @@ def _extract_attachment_text(uploaded_file: Any) -> tuple[str, str]:
     return name, f"[Archivo {name}]\n{decoded[:4000]}" if decoded else f"[Archivo vacío: {name}]"
 
 
-def _normalize_markdown_fences(text: str) -> str:
-    """Evita bloques de código vacíos, fences abiertos, encabezados huérfanos o separadores rotos."""
-    cleaned = re.sub(r"```[a-zA-Z0-9_-]*\s*\n\s*\n\s*```", "", text)
-    fence_count = len(re.findall(r"^```", cleaned, flags=re.MULTILINE))
-    if fence_count % 2 == 1:
-        cleaned = f"{cleaned.rstrip()}\n```"
-    cleaned = re.sub(r"(?m)^#{1,6}\s*$\n?", "", cleaned)
-    cleaned = re.sub(r"(?m)^-{3,}\s*$\n?(?=^\s*#{1,6}\s*$|\Z)", "", cleaned)
-    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
-    return cleaned.strip()
-
-
 def _clip_clean_text(text: str, max_chars: int = 1800) -> str:
     """Recorta sin partir a mitad de línea ni dejar fences abiertos cuando excede max_chars."""
     clean = _normalize_markdown_fences(text)
@@ -169,12 +159,6 @@ def _is_closure_intent(text: str, forced_mode: str = "Auto") -> bool:
     if _OFFENSIVE_REQUEST_RE.search(text) and not has_report_word:
         return False
     return bool(_EXPLICIT_CLOSE_RE.search(text))
-
-
-def _sanitize_attachment_name(name: str) -> str:
-    """Preserva nombres de capturas con timestamp evitando falsos positivos de teléfono."""
-    normalized = _SCREENSHOT_STAMP_RE.sub(r"\1 \2_\3", name.strip())
-    return _normalize_markdown_fences(normalized)
 
 
 def _mask_secret(value: str) -> str:
@@ -318,103 +302,6 @@ def _build_session_report_md(session: dict[str, Any], aegis: AegisDoc) -> str:
     return _normalize_markdown_fences("\n".join(lines)) + "\n"
 
 
-def _serialize_result(result: SecurityState | None) -> dict[str, Any] | None:
-    """Convierte SecurityState a un diccionario JSON-serializable para persistir en disco."""
-    if not isinstance(result, dict):
-        return None
-    return {
-        "session_id": result.get("session_id", ""),
-        "profile": result.get("profile", "full"),
-        "target_scope": result.get("target_scope", ""),
-        "raw_input_summary": result.get("raw_input_summary", ""),
-        "sanitized_context": result.get("sanitized_context", ""),
-        "contains_sensitive_data": bool(result.get("contains_sensitive_data", False)),
-        "redaction_log": list(result.get("redaction_log", [])),
-        "retrieved_controls": list(result.get("retrieved_controls", [])),
-        "findings": list(result.get("findings", [])),
-        "artifacts": dict(result.get("artifacts", {})),
-        "errors": list(result.get("errors", [])),
-    }
-
-
-def _load_persisted_sessions(aegis: AegisDoc) -> tuple[dict[str, dict[str, Any]], str] | None:
-    """Carga sesiones guardadas en disco si existen y son válidas."""
-    if not _PERSIST_FILE.is_file():
-        return None
-    try:
-        payload = json.loads(_PERSIST_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return None
-    if not isinstance(payload, dict):
-        return None
-    raw_sessions = payload.get("sessions")
-    if not isinstance(raw_sessions, dict) or not raw_sessions:
-        return None
-
-    restored: dict[str, dict[str, Any]] = {}
-    for sid, item in raw_sessions.items():
-        if not isinstance(sid, str) or not isinstance(item, dict):
-            continue
-        msgs: list[dict[str, Any]] = []
-        for m in item.get("messages", []):
-            if isinstance(m, dict) and m.get("role") in ("user", "assistant"):
-                clean_content = aegis.sanitize(str(m.get("content", "")), sensitivity="public").sanitized_context
-                clean_att = [_sanitize_attachment_name(str(att)) for att in (m.get("attachments") or [])]
-                msgs.append(
-                    {
-                        "role": m["role"],
-                        "content": _normalize_markdown_fences(clean_content),
-                        "attachments": clean_att,
-                    }
-                )
-        restored[sid] = {
-            "title": str(item.get("title") or f"Sesión {sid}"),
-            "scope": aegis.sanitize(
-                str(item.get("scope") or "Laboratorio AI-RTA / Prompt Injection Lab"),
-                sensitivity="public",
-            ).sanitized_context,
-            "messages": msgs,
-            "last_result": _serialize_result(item.get("last_result")),
-        }
-
-    if not restored:
-        return None
-    active_id = str(payload.get("active_id") or "")
-    if active_id not in restored:
-        active_id = next(iter(restored))
-    return restored, active_id
-
-
-def _save_persisted_sessions(sessions: dict[str, dict[str, Any]], active_id: str, aegis: AegisDoc) -> None:
-    """Persiste las sesiones en disco saneando textos antes de escribir."""
-    try:
-        _PERSIST_FILE.parent.mkdir(parents=True, exist_ok=True)
-        safe_sessions: dict[str, Any] = {}
-        for sid, item in sessions.items():
-            safe_msgs = [
-                {
-                    "role": m["role"],
-                    "content": _normalize_markdown_fences(
-                        aegis.sanitize(str(m.get("content", "")), sensitivity="public").sanitized_context
-                    ),
-                    "attachments": [_sanitize_attachment_name(str(att)) for att in (m.get("attachments") or [])],
-                }
-                for m in item.get("messages", [])
-            ]
-            safe_sessions[sid] = {
-                "title": str(item.get("title") or f"Sesión {sid}"),
-                "scope": aegis.sanitize(str(item.get("scope") or ""), sensitivity="public").sanitized_context,
-                "messages": safe_msgs,
-                "last_result": _serialize_result(item.get("last_result")),
-            }
-        _PERSIST_FILE.write_text(
-            json.dumps({"active_id": active_id, "sessions": safe_sessions}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-    except Exception:
-        pass
-
-
 def _build_runtime(profile_name: ProfileType) -> AgentRuntime:
     profile = load_profile(profile_name)
     aegis = AegisDoc()
@@ -446,7 +333,7 @@ def _base_state(profile_name: ProfileType, scope: str, raw_text: str, aegis: Aeg
 def _ensure_sessions(aegis: AegisDoc) -> tuple[dict[str, dict[str, Any]], str]:
     """Inicializa el almacén de sesiones cargando desde disco si hay historial previo."""
     if "ai_safety_sessions" not in st.session_state:
-        loaded = _load_persisted_sessions(aegis)
+        loaded = SessionService("ai_safety").load_conversations(aegis)
         if loaded is not None:
             st.session_state["ai_safety_sessions"], st.session_state["ai_safety_active_session"] = loaded
         else:
@@ -460,7 +347,7 @@ def _ensure_sessions(aegis: AegisDoc) -> tuple[dict[str, dict[str, Any]], str]:
                 }
             }
             st.session_state["ai_safety_active_session"] = first_id
-            _save_persisted_sessions(
+            SessionService("ai_safety").save_conversations(
                 st.session_state["ai_safety_sessions"],
                 st.session_state["ai_safety_active_session"],
                 aegis,
@@ -587,7 +474,7 @@ def show_ai_safety(profile_name: ProfileType) -> None:
         )
         if selected_id != active_id:
             st.session_state["ai_safety_active_session"] = selected_id
-            _save_persisted_sessions(sessions, selected_id, aegis_guard)
+            SessionService("ai_safety").save_conversations(sessions, selected_id, aegis_guard)
             st.rerun()
 
         c_new, c_del = st.columns(2)
@@ -600,7 +487,7 @@ def show_ai_safety(profile_name: ProfileType) -> None:
                 "last_result": None,
             }
             st.session_state["ai_safety_active_session"] = new_id
-            _save_persisted_sessions(sessions, new_id, aegis_guard)
+            SessionService("ai_safety").save_conversations(sessions, new_id, aegis_guard)
             st.rerun()
 
         if c_del.button("Borrar chat", key="ai_safety_del_chat", width="stretch", icon=":material/delete:"):
@@ -608,12 +495,12 @@ def show_ai_safety(profile_name: ProfileType) -> None:
                 sessions.pop(active_id, None)
                 next_id = next(iter(sessions))
                 st.session_state["ai_safety_active_session"] = next_id
-                _save_persisted_sessions(sessions, next_id, aegis_guard)
+                SessionService("ai_safety").save_conversations(sessions, next_id, aegis_guard)
             else:
                 sessions[active_id]["messages"] = []
                 sessions[active_id]["last_result"] = None
                 st.session_state.pop("ai_safety_last_result", None)
-                _save_persisted_sessions(sessions, active_id, aegis_guard)
+                SessionService("ai_safety").save_conversations(sessions, active_id, aegis_guard)
             st.rerun()
 
         st.divider()
@@ -658,7 +545,7 @@ def show_ai_safety(profile_name: ProfileType) -> None:
             )
             if scope_val != session["scope"]:
                 session["scope"] = scope_val
-                _save_persisted_sessions(sessions, active_id, aegis_guard)
+                SessionService("ai_safety").save_conversations(sessions, active_id, aegis_guard)
             st.caption(
                 "Adjunta capturas (.png/.jpg/.webp) o archivos (.txt/.log/.json/.md) directamente en el chat."
             )
@@ -751,5 +638,5 @@ def show_ai_safety(profile_name: ProfileType) -> None:
                 st.markdown(assistant_reply)
 
             session["messages"].append({"role": "assistant", "content": assistant_reply})
-            _save_persisted_sessions(sessions, active_id, aegis_guard)
+            SessionService("ai_safety").save_conversations(sessions, active_id, aegis_guard)
             st.rerun()

@@ -2,7 +2,6 @@
 from datetime import datetime, timezone
 from hashlib import sha256
 import io
-import json
 import os
 from pathlib import Path
 import re
@@ -28,12 +27,10 @@ from src.red_team.scope import ScopePolicy
 from src.red_team.tools import FORMATS
 from src.runtime.llm_client import LLMClient
 from src.runtime.profile_manager import load_environment, load_profile
+from src.services.session_service import SessionService
 from src.ui.design import page_intro, panel_title
 
 _CONTEXT_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "nmap", "xml", "json", "txt", "log", "md", "csv"]
-_SESSIONS_PATH = Path("data/red_team_sessions.json")
-_MAX_STORED_SESSIONS = 30
-
 _NOISE_LINE_RE = re.compile(
     r"^(?:"
     r"[-=*_~`#|>+]{1,12}$"
@@ -67,41 +64,11 @@ def _new_session_record(
 
 
 def _write_sessions_file(sessions: dict[str, dict]) -> None:
-    """Crea el directorio y el JSON si no existen y guarda de forma atómica."""
-    _SESSIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    ordered = sorted(
-        sessions.items(),
-        key=lambda kv: kv[1].get("updated_at", ""),
-        reverse=True,
-    )[:_MAX_STORED_SESSIONS]
-    trimmed = dict(ordered)
-    tmp_path = _SESSIONS_PATH.with_suffix(".json.tmp")
-    tmp_path.write_text(
-        json.dumps({"version": 1, "sessions": trimmed}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    tmp_path.replace(_SESSIONS_PATH)
+    SessionService("red_team").save_recent(sessions)
 
 
 def _load_or_init_disk_sessions() -> dict[str, dict]:
-    """Carga el JSON de sesiones o lo crea inicializado si todavía no existe."""
-    if not _SESSIONS_PATH.exists():
-        initial = _new_session_record("Sesión inicial Red Team")
-        sessions = {initial["id"]: initial}
-        _write_sessions_file(sessions)
-        return sessions
-
-    try:
-        raw = json.loads(_SESSIONS_PATH.read_text(encoding="utf-8"))
-        if isinstance(raw, dict) and isinstance(raw.get("sessions"), dict) and raw["sessions"]:
-            return raw["sessions"]
-    except Exception:
-        pass
-
-    initial = _new_session_record("Sesión inicial Red Team")
-    sessions = {initial["id"]: initial}
-    _write_sessions_file(sessions)
-    return sessions
+    return SessionService("red_team").load_recent(_new_session_record)
 
 
 def _sync_session_to_ui(session: dict) -> None:
@@ -117,7 +84,7 @@ def _ensure_sessions_state() -> tuple[dict[str, dict], str]:
     if "red_sessions" not in st.session_state:
         disk_sessions = _load_or_init_disk_sessions()
         st.session_state["red_sessions"] = disk_sessions
-        latest_id = max(disk_sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+        latest_id = SessionService.most_recent(disk_sessions)
         st.session_state["red_active_session_id"] = latest_id
 
     sessions: dict[str, dict] = st.session_state["red_sessions"]
@@ -127,7 +94,7 @@ def _ensure_sessions_state() -> tuple[dict[str, dict], str]:
 
     active_id = st.session_state.get("red_active_session_id", "")
     if active_id not in sessions:
-        active_id = max(sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+        active_id = SessionService.most_recent(sessions)
         st.session_state["red_active_session_id"] = active_id
 
     if not st.session_state.get("red_hydrated", False):
@@ -160,7 +127,7 @@ def _delete_active_chat() -> None:
         return
 
     sessions.pop(active_id, None)
-    next_id = max(sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+    next_id = SessionService.most_recent(sessions)
     st.session_state["red_active_session_id"] = next_id
     st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
     _sync_session_to_ui(sessions[next_id])

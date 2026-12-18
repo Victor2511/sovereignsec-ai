@@ -108,6 +108,7 @@ def test_notes_reject_sensitive_or_invalid_input(bad):
 
 def test_streamlit_red_review_and_change_of_target(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("src.memory.session_store.DATA_DIR", tmp_path / "data")
     from streamlit.testing.v1 import AppTest
     app = AppTest.from_file(str(FIXTURES.parents[2] / "src" / "ui" / "app.py"), default_timeout=20).run()
     assert not app.exception
@@ -208,6 +209,7 @@ def test_compatible_exports_and_ad_mapping():
 
 def test_cli_question_and_ui_report(tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("src.memory.session_store.DATA_DIR", tmp_path / "data")
     from streamlit.testing.v1 import AppTest
     text = FIXTURES / "services.txt"
     assert main(["red-team", "--scope", str(FIXTURES / "scope.json"), "--input", "nmap", IP, str(text),

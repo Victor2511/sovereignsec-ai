@@ -859,7 +859,7 @@ def test_report_prioritizes_memory_by_plugin_and_correlates_without_mixing_indic
 
 @pytest.fixture
 def blue_sessions(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.ui.dfir._BLUE_SESSIONS_PATH", tmp_path / "sessions.json")
+    monkeypatch.setattr("src.memory.session_store.DATA_DIR", tmp_path / "data")
 
 
 def test_streamlit_case_chat_retains_focus_and_can_clear(blue_sessions):

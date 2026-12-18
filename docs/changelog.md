@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- Se separaron los [servicios de informes y sesiones](fase-4-servicios-sesiones.md). Los cuatro historiales usan almacenamiento JSON con escritura atómica y migración que conserva los archivos originales.
+
 - GRC y Report integran [resumen y conteo documental](fase-3-skills-documentales.md) con referencias al detalle del informe y permisos independientes.
 
 - Se añadió el [catálogo de skills y permisos](fase-2-registro-permisos.md) con conteo documental para GRC y Report. El grafo permanece sin cambios.

@@ -38,10 +38,9 @@ from src.tools.pcap_ingestor import ForensicInputError, MAX_EVIDENCE_BYTES
 from src.tools.reverse_exports import MAX_REVERSE_EXPORT_BYTES, REVERSE_TOOLS
 from src.tools.sample_forensics import MAX_YARA_BYTES, analyze_sample
 from src.tools.sample_intelligence import sample_hash_inventory
+from src.services.session_service import SessionService
 from src.ui.design import page_intro, panel_title
 
-_BLUE_SESSIONS_PATH = Path("data/blue_team_sessions.json")
-_MAX_BLUE_SESSIONS = 30
 _CASE_KEYS = ("dfir_sources", "dfir_disk", "dfir_upload", "dfir_memory_attempts")
 
 
@@ -89,41 +88,11 @@ def _new_blue_session(title: str = "Caso forense #1", mode: str = "auto") -> dic
 
 
 def _write_blue_sessions(sessions: dict[str, dict]) -> None:
-    """Crea el directorio y el JSON si no existen y guarda de forma atómica."""
-    _BLUE_SESSIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    ordered = sorted(
-        sessions.items(),
-        key=lambda kv: kv[1].get("updated_at", ""),
-        reverse=True,
-    )[:_MAX_BLUE_SESSIONS]
-    trimmed = dict(ordered)
-    tmp_path = _BLUE_SESSIONS_PATH.with_suffix(".json.tmp")
-    tmp_path.write_text(
-        json.dumps({"version": 1, "sessions": trimmed}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    tmp_path.replace(_BLUE_SESSIONS_PATH)
+    SessionService("blue_team").save_recent(sessions)
 
 
 def _load_or_init_blue_sessions() -> dict[str, dict]:
-    """Carga el JSON de sesiones Blue Team o lo crea inicializado si no existe."""
-    if not _BLUE_SESSIONS_PATH.exists():
-        initial = _new_blue_session("Caso forense inicial")
-        sessions = {initial["id"]: initial}
-        _write_blue_sessions(sessions)
-        return sessions
-
-    try:
-        raw = json.loads(_BLUE_SESSIONS_PATH.read_text(encoding="utf-8"))
-        if isinstance(raw, dict) and isinstance(raw.get("sessions"), dict) and raw["sessions"]:
-            return raw["sessions"]
-    except Exception:
-        pass
-
-    initial = _new_blue_session("Caso forense inicial")
-    sessions = {initial["id"]: initial}
-    _write_blue_sessions(sessions)
-    return sessions
+    return SessionService("blue_team").load_recent(lambda: _new_blue_session("Caso forense inicial"))
 
 
 def _resolve_session_id(sessions: dict[str, dict], candidate: object, fallback_id: str) -> str:
@@ -157,7 +126,7 @@ def _ensure_blue_sessions_state() -> tuple[dict[str, dict], str]:
     if "dfir_sessions" not in st.session_state:
         disk = _load_or_init_blue_sessions()
         st.session_state["dfir_sessions"] = disk
-        latest_id = max(disk.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+        latest_id = SessionService.most_recent(disk)
         st.session_state["dfir_active_session_id"] = latest_id
 
     sessions: dict[str, dict] = st.session_state["dfir_sessions"]
@@ -167,7 +136,7 @@ def _ensure_blue_sessions_state() -> tuple[dict[str, dict], str]:
 
     active_id = st.session_state.get("dfir_active_session_id", "")
     if active_id not in sessions:
-        active_id = max(sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+        active_id = SessionService.most_recent(sessions)
         st.session_state["dfir_active_session_id"] = active_id
 
     if not st.session_state.get("dfir_hydrated", False):
@@ -217,7 +186,7 @@ def _delete_active_blue_chat() -> None:
         return
 
     sessions.pop(active_id, None)
-    next_id = max(sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+    next_id = SessionService.most_recent(sessions)
     _switch_blue_chat(next_id, discard=True)
     _write_blue_sessions(sessions)
 

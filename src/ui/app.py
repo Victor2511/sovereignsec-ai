@@ -19,6 +19,7 @@ if not __package__:
 from src.agents._common import AgentRuntime
 from src.agents.aegis_agent import run_aegis_agent
 from src.memory.chroma_store import ChromaStore
+from src.memory.session_store import SessionStoreError
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.llm_client import LLMClient
 from src.runtime.profile_manager import load_profile
@@ -462,14 +463,17 @@ def main() -> None:
     with aegis_tab:
         profile = _show_aegisdoc_panel()
     active_profile = cast(ProfileType, profile)
-    with dfir_tab:
-        show_dfir_case(active_profile)
-    with red_tab:
-        show_red_team()
-    with ai_safety_tab:
-        show_ai_safety(active_profile)
-    with grc_tab:
-        show_grc(active_profile)
+    for tab, view, args in (
+        (dfir_tab, show_dfir_case, (active_profile,)),
+        (red_tab, show_red_team, ()),
+        (ai_safety_tab, show_ai_safety, (active_profile,)),
+        (grc_tab, show_grc, (active_profile,)),
+    ):
+        with tab:
+            try:
+                view(*args)
+            except SessionStoreError as exc:
+                st.error(f"{exc} Revisa el archivo de sesiones de esta pestaña antes de continuar.")
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ __pycache__/
 # Datos locales, bases vectoriales y modelos pesados
 data/chroma_db/
 data/dfir_cache/
+data/sessions/
 data/red_team_sessions.json
 data/ai_safety_sessions.json
 data/grc_sessions.json
