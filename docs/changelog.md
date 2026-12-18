@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- Se amplió el [corpus documental sintético y su evaluación](fase-15-calibracion-documental.md) con calibración por temperatura, comparación con el piloto anterior y exportación aislada compatible con el MVP. La activación sigue pendiente de validación.
+
 - Se incorporaron [tres skills documentales](fase-14-skills-documentales.md) con permisos separados para Blue Team, Cloud Sec y Red Team en ambos perfiles. El catálogo alcanza nueve skills y 22 permisos efectivos.
 
 - Se añadieron [estadísticas de redacción y clasificación de riesgos de IA](fase-13-privacidad-ia.md) con permisos exclusivos y trazas locales. Las nuevas decisiones contextuales de Aegis conservan categorías y recuentos sin incluir los nombres originales.

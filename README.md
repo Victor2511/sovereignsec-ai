@@ -27,6 +27,8 @@ La [auditoría documental de la fase 9](docs/fase-9-observabilidad.md) es local 
 
 El [clasificador documental opcional](docs/fase-7-deep-learning.md) está desactivado por defecto. Consulta su estado con `python -m src.main classify-document --profile full`. La [fase 8](docs/fase-8-entrenamiento-documental.md) permite reproducir el entrenamiento sintético en CPU. Los pesos experimentales quedan fuera del MVP.
 
+La [fase 15](docs/fase-15-calibracion-documental.md) amplía el corpus sintético, compara las dos versiones sobre los mismos documentos y calibra las puntuaciones con una partición independiente. Ejecuta `python -m scripts.train_document_v2` con las dependencias opcionales instaladas para reproducir el experimento. El modelo queda en evaluación.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell
