@@ -246,6 +246,11 @@ class AegisDoc:
                 full_match = match.group(0).strip()
                 upper_match = full_match.upper()
                 tail = text[match.end(0) : match.end(0) + 12].lstrip().upper()
+                # Referencia técnica de una respuesta HTTP, no un nombre en mayúsculas.
+                if re.fullmatch(r"HTTP (?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT)", full_match) and re.match(
+                    r"/ [1-5][0-9]{2}\b", tail
+                ):
+                    continue
                 if (
                     upper_match in _ORG_STOPWORDS
                     or upper_match.startswith("PODER ")

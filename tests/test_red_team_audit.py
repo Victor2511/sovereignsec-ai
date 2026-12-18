@@ -106,23 +106,26 @@ def test_notes_reject_sensitive_or_invalid_input(bad):
         parse_export("findings", bad.encode(), IP, SCOPE)
 
 
-def test_streamlit_red_review_and_change_of_target():
+def test_streamlit_red_review_and_change_of_target(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     from streamlit.testing.v1 import AppTest
     app = AppTest.from_file(str(FIXTURES.parents[2] / "src" / "ui" / "app.py"), default_timeout=20).run()
     assert not app.exception
     app.text_input(key="red_scope").set_value("192.0.2.0/28")
     app.text_input(key="red_target").set_value(IP)
-    app.text_area(key="red_notes").set_value("Falta MFA\nPermisos excesivos")
-    app.button(key="red_analyze").click().run()
+    app.text_area(key="red_report_notes").set_value("Falta MFA\nPermisos excesivos")
+    app.button(key="red_build_report").click().run()
     assert not app.exception
-    asset, facts, files = app.session_state["red_review"]
+    asset, facts, files = app.session_state["red_report_bundle"]
     assert asset == IP and facts[0].kind == "reported-mfa"
     assert b"Permisos excesivos" in files["report.md"]
     app.run()
-    assert app.session_state["red_review"][2] == files
-    app.text_input(key="red_target").set_value("192.0.2.55")
-    app.button(key="red_analyze").click().run()
-    assert not app.exception and "red_review" not in app.session_state
+    assert app.session_state["red_report_bundle"][2] == files
+    app.text_input(key="red_target").set_value("192.0.2.55").run()
+    assert "red_report_bundle" not in app.session_state
+    assert not any(b.key == "red_dl_report.md" for b in app.get("download_button"))
+    app.button(key="red_build_report").click().run()
+    assert not app.exception and "red_report_bundle" not in app.session_state
     assert any("alcance" in error.value for error in app.error)
 
 
@@ -203,7 +206,8 @@ def test_compatible_exports_and_ad_mapping():
     assert "Access-Control-Allow-Origin" in answer_review(facts, "¿Qué está validado?")
 
 
-def test_cli_and_ui_questions(tmp_path, capsys):
+def test_cli_question_and_ui_report(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     from streamlit.testing.v1 import AppTest
     text = FIXTURES / "services.txt"
     assert main(["red-team", "--scope", str(FIXTURES / "scope.json"), "--input", "nmap", IP, str(text),
@@ -212,12 +216,19 @@ def test_cli_and_ui_questions(tmp_path, capsys):
     app = AppTest.from_file(str(FIXTURES.parents[2] / "src" / "ui" / "app.py"), default_timeout=20).run()
     app.text_input(key="red_scope").set_value(IP)
     app.text_input(key="red_target").set_value(IP)
-    app.text_area(key="red_paste").set_value(text.read_text())
-    app.button(key="red_analyze").click().run()
-    files = app.session_state["red_review"][2]
-    app.text_input(key="red_question").set_value("puerto 443").run()
-    assert not app.exception and app.session_state["red_review"][2] == files
-    assert any("Example 1.0" in msg.value and "audit-" in msg.value for msg in app.text)
+    app.text_area(key="red_report_paste").set_value(text.read_text())
+    app.button(key="red_build_report").click().run()
+    files = app.session_state["red_report_bundle"][2]
+    assert b"Example 1.0" in files["report.md"] and b"audit-" in files["report.md"]
+    app.run()
+    assert not app.exception and app.session_state["red_report_bundle"][2] == files
+    assert any(b.key == "red_dl_report.md" for b in app.get("download_button"))
+    # Si falla la regeneración en el mismo contexto, no ofrecer la versión anterior.
+    app.text_area(key="red_report_paste").set_value("")
+    app.button(key="red_build_report").click().run()
+    assert not app.exception and app.error
+    assert "red_report_bundle" not in app.session_state
+    assert not any(b.key == "red_dl_report.md" for b in app.get("download_button"))
 
 
 @pytest.mark.parametrize("target", [

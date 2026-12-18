@@ -16,7 +16,11 @@ EXTERNAL_SETTINGS = {
 }
 
 
-def test_default_ollama_receives_redacted_text_and_full_settings():
+@pytest.mark.parametrize(
+    ("settings", "context", "extra"),
+    [pytest.param({}, 8192, {}, id="default"), pytest.param({"PROFILE": "lite"}, 4096, {"keep_alive": 0}, id="lite")],
+)
+def test_default_ollama_redacts_text_and_caps_context(settings, context, extra):
     def handle(request):
         assert str(request.url) == "http://localhost:11434/api/generate"
         assert "Authorization" not in request.headers
@@ -24,11 +28,12 @@ def test_default_ollama_receives_redacted_text_and_full_settings():
             "model": "pentest-coder:latest",
             "prompt": "Contacto: [REDACTED_EMAIL]",
             "stream": False,
-            "options": {"num_ctx": 16384},
+            "options": {"num_ctx": context},
+            **extra,
         }
         return httpx.Response(200, json={"response": "resultado"})
 
-    client = LLMClient(environ={}, transport=httpx.MockTransport(handle))
+    client = LLMClient(environ=settings, transport=httpx.MockTransport(handle))
 
     assert client.generate("Contacto: test@example.test") == "resultado"
 

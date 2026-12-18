@@ -62,20 +62,20 @@ def test_compiles_and_runs_complete_graph(name, expected_peak, capacity, runtime
     scenario = SCENARIOS["CaudalSec"]
     graph = build_workflow(runtime, scenario.evidence)
     nodes = set(graph.get_graph().nodes)
-    assert {"prepare", "red_team", "blue_team", "cloud_sec", "ai_safety_grc", "report"} <= nodes
+    assert {"prepare", "red_team", "blue_team", "cloud_sec", "aegis", "ai_safety", "grc", "report"} <= nodes
     assert any(node.startswith("merge_") for node in nodes) == (name == "full")
 
     result = run_workflow("SOC de contacto@example.test", scenario.evidence, runtime=runtime)
     assert set(result) == SecurityState.__required_keys__
     assert peak == expected_peak
-    assert runtime.llm.generate.call_count == 5
+    assert runtime.llm.generate.call_count == 6
     assert result["contains_sensitive_data"]
     assert any("email: 1" in entry for entry in result["redaction_log"])
     assert any("ipv4_private" in entry for entry in result["redaction_log"])
     assert "[REDACTED_INTERNAL_IP]" in result["sanitized_context"]
     assert len(result["retrieved_controls"]) == runtime.profile.rag_top_k
     assert all(set(finding) == Finding.__required_keys__ for finding in result["findings"])
-    assert {"soc-auth-failures", "soc-suspicious-domain", "ai-sensitive-context"} <= {
+    assert {"soc-auth-failures", "soc-suspicious-domain", "ais-sensitive-context"} <= {
         finding["id"] for finding in result["findings"]
     }
     assert {"blue_team_sigma_yml", "blue_team_yara", "final_report_md"} <= result["artifacts"].keys()
@@ -99,7 +99,10 @@ def test_full_graph_keeps_deterministic_findings_when_inference_fails(runtime_fa
     assert first["errors"] == second["errors"]
     assert {"iac-open-ingress", "iac-root", "iac-privileged"} <= {f["id"] for f in first["findings"]}
     assert first["artifacts"]["final_report_md"] == second["artifacts"]["final_report_md"]
-    assert len(first["errors"]) == 5
+    assert sorted(first["errors"]) == [
+        f"{agent}: inferencia no disponible."
+        for agent in ("ai_safety", "blue_team", "cloud_sec", "grc", "red_team", "report")
+    ]
     assert "detalle interno" not in first["artifacts"]["final_report_md"]
 
 
@@ -122,27 +125,24 @@ def test_cli_checks_configuration_and_runs_without_a_configured_provider(tmp_pat
     assert "## Anexo técnico" in report
 
 
-def test_streamlit_scenario_audit_filters_and_downloads(runtime_factory, monkeypatch):
-    monkeypatch.setattr("src.graph.workflow.create_runtime", lambda profile: runtime_factory(profile.name))
+def test_streamlit_aegis_profile_redaction_download_and_reset(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CHROMA_PERSIST_DIR", str(tmp_path / "chroma"))
+    monkeypatch.setenv("LLM_PROVIDER", "invalid-provider-for-test")
     path = Path(__file__).resolve().parents[1] / "src" / "ui" / "app.py"
     app = AppTest.from_file(str(path), default_timeout=20).run()
-    app.selectbox(key="scenario").select("CaudalSec").run()
-    app.radio[0].set_value("full")
-    app.button[0].click().run()
-
     assert not app.exception
-    result = app.session_state["last_result"]
-    assert result["profile"] == "full"
-    assert "10.14.2.7" not in result["sanitized_context"]
-    assert app.dataframe
-    assert len(app.get("download_button")) == 3
-
-    app.multiselect(key="severity_filter").set_value(["critical"]).run()
-    assert any("Ningún hallazgo coincide" in info.value for info in app.info)
-    app.selectbox(key="scenario").select("ViaLens").run()
-    assert app.selectbox(key="kind").value == "iac"
-    assert app.text_input(key="filename").value == "compose.yaml"
+    app.radio(key="execution_profile").set_value("lite")
+    app.text_area(key="aegis_paste_text").set_value("Correo: contacto@example.test")
+    app.button(key="aegis_run_btn").click().run()
     assert not app.exception
+    result = app.session_state["aegis_last_result"][0]
+    assert result["profile"] == "lite"
+    assert result["sanitized_context"] == "Correo: [REDACTED_EMAIL]"
+    assert any(b.key == "aegis_download_sanitized" for b in app.get("download_button"))
+    app.button(key="aegis_clear_btn").click().run()
+    assert not app.exception
+    assert "aegis_last_result" not in app.session_state
 
 
 def test_rejects_empty_evidence_without_creating_runtime(runtime_factory):

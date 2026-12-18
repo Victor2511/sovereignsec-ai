@@ -173,6 +173,7 @@ def _persist_session_meta(scope: str, target: str) -> None:
     new_scope = scope.strip()
     new_target = target.strip()
     if rec.get("scope") != new_scope or rec.get("target") != new_target:
+        st.session_state.pop("red_report_bundle", None)
         rec["scope"] = new_scope
         rec["target"] = new_target
         rec["updated_at"] = _now_iso()
@@ -485,6 +486,7 @@ def show_red_team() -> None:
                 height=75,
             )
             if st.button("Generar reporte", type="primary", key="red_build_report", icon=":material/summarize:"):
+                st.session_state.pop("red_report_bundle", None)
                 try:
                     with st.spinner("Consolidando hallazgos y generando reporte..."):
                         r_asset, r_facts, r_files = _build_report_bundle(scope, target, r_notes, r_paste, r_fmt)
