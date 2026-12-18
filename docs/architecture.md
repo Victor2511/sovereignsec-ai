@@ -25,3 +25,5 @@ La [fase 11](fase-11-catalogo-skills.md) centraliza los agentes y las implementa
 La [fase 12](fase-12-skills-grc-report.md) incorpora `grc.evidence_coverage` y `report.validate_references`. El adaptador documental extrae los campos mínimos de la entrada saneada de cada agente. El ejecutor comprueba los permisos y el agente conserva los resultados JSON en `SecurityState.artifacts`.
 
 La [fase 13](fase-13-privacidad-ia.md) conecta Aegis y AI Safety con el ejecutor mediante `src/agents/_privacy_skills.py`. Las entradas tipadas contienen recuentos por categoría o identificadores de reglas y severidades. Las dos vistas de Streamlit validan los resultados JSON antes de mostrarlos.
+
+La [fase 14](fase-14-skills-documentales.md) incorpora `src/agents/_domain_documents.py`. Blue Team aporta fechas, Cloud Sec aporta códigos locales y Red Team aporta indicadores de presencia de campos. Cada agente conserva su propio resultado JSON. LangGraph combina los artefactos de las ramas sin modificar el contrato del estado.

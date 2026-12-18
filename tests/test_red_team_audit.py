@@ -131,9 +131,17 @@ def test_streamlit_red_review_and_change_of_target(tmp_path, monkeypatch):
 
 
 def test_agent_runtime_receives_findings_only():
+    from src.skills import load_executor
+
     runtime = Mock()
-    agent.run_red_team({}, runtime, policy=SCOPE, inputs=INPUTS[1:2])
+    runtime.profile.name = "lite"
+    runtime.document_skills = load_executor()
+    runtime.complete.return_value = {"artifacts": {}, "errors": []}
+    result = agent.run_red_team({"errors": []}, runtime, policy=SCOPE, inputs=INPUTS[1:2])
     options = runtime.complete.call_args.kwargs
+    check = result["artifacts"]["red_team_report_validation"]
+    assert json.loads(check)["total"] == len(options["findings"])
+    assert "PRIVATE_MARKER" not in check
     assert options["sensitivity"] == "forensic"
     assert options["findings"][0]["category"] == "red_team"
     assert "PRIVATE_MARKER" not in str(options)

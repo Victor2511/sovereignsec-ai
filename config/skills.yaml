@@ -1,5 +1,14 @@
 # El catálogo solo admite implementaciones incluidas en el registro de código.
 skills:
+  blue_team.evidence_timeline:
+    enabled: true
+    profiles: [lite, full]
+  cloud_sec.control_mapping:
+    enabled: true
+    profiles: [lite, full]
+  red_team.report_validation:
+    enabled: true
+    profiles: [lite, full]
   aegis.redaction_summary:
     enabled: true
     profiles: [lite, full]

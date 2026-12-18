@@ -6,7 +6,10 @@ from src.core import SkillContractError
 
 from .aegis.redaction_summary import SummarizeRedactions
 from .ai_safety.risk_classification import ClassifyRisks
+from .blue_team.evidence_timeline import EvidenceTimeline
+from .cloud_sec.control_mapping import ControlMapping
 from .grc.evidence_coverage import EvidenceCoverage
+from .red_team.report_validation import ReportValidation
 from .registry import SkillRegistry
 from .report.validate_references import ValidateReferences
 from .shared.summarize import Summarize
@@ -16,7 +19,10 @@ AgentId = Literal["aegis", "ai_safety", "blue_team", "cloud_sec", "grc", "red_te
 AGENTS = get_args(AgentId)
 
 # Solo se registran clases locales. El YAML nunca elige qué código importar.
-IMPLEMENTATIONS = (WordCount, Summarize, EvidenceCoverage, ValidateReferences, SummarizeRedactions, ClassifyRisks)
+IMPLEMENTATIONS = (
+    WordCount, Summarize, EvidenceCoverage, ValidateReferences, SummarizeRedactions, ClassifyRisks,
+    EvidenceTimeline, ControlMapping, ReportValidation,
+)
 
 
 def known_skill(name: str) -> bool:

@@ -21,6 +21,8 @@ La [fase 12](docs/fase-12-skills-grc-report.md) añade dos comprobaciones locale
 
 La [fase 13](docs/fase-13-privacidad-ia.md) añade las estadísticas de redacción de Aegis y la clasificación de riesgos de AI Safety. Streamlit muestra los recuentos por categoría y la severidad máxima del último análisis. Ambas skills se ejecutan localmente en lite y full.
 
+La [fase 14](docs/fase-14-skills-documentales.md) completa la integración de los siete agentes. Las tres skills nuevas guardan en `state["artifacts"]` la cronología de registros de Blue Team, las correspondencias de controles de Cloud Sec y la revisión de campos documentales de Red Team. Los informes Markdown mantienen su formato.
+
 La [auditoría documental de la fase 9](docs/fase-9-observabilidad.md) es local y está desactivada por defecto. Consulta su estado y las métricas guardadas con `python -m src.observability.metrics`.
 
 El [clasificador documental opcional](docs/fase-7-deep-learning.md) está desactivado por defecto. Consulta su estado con `python -m src.main classify-document --profile full`. La [fase 8](docs/fase-8-entrenamiento-documental.md) permite reproducir el entrenamiento sintético en CPU. Los pesos experimentales quedan fuera del MVP.

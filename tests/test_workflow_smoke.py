@@ -80,6 +80,9 @@ def test_compiles_and_runs_complete_graph(name, expected_peak, capacity, runtime
     }
     assert {"blue_team_sigma_yml", "blue_team_yara", "final_report_md"} <= result["artifacts"].keys()
     assert "## Anexo técnico" in result["artifacts"]["final_report_md"]
+    assert {"blue_team_evidence_timeline", "cloud_sec_control_mapping", "red_team_report_validation"} <= (
+        result["artifacts"].keys()
+    )
     # El correo pertenece al alcance. El documento contiene seis IPv4 privadas.
     assert json.loads(result["artifacts"]["aegis_redaction_summary"]) == {
         "total": 6, "by_category": {"ipv4_private": 6},

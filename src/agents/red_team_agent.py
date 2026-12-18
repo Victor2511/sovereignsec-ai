@@ -4,6 +4,8 @@ from hashlib import sha256
 from pathlib import Path
 
 from src.agents._common import AgentRuntime
+from src.agents._domain_documents import validate_report
+from src.observability.tracing import document_agent
 from src.red_team.correlation import Fact, Scorer, Source, correlate
 from src.red_team.executor.wsl_executor import kali_check, local_digest
 from src.red_team.reporting import publish, to_blue_case
@@ -79,6 +81,7 @@ def audit_exports(policy: ScopePolicy, inputs: list[tuple[str, str, str]], outpu
     return publish(output, policy, sources, facts)
 
 
+@document_agent("red_team")
 def run_red_team(
     state: SecurityState, runtime: AgentRuntime, *, snapshot: str | None = None,
     policy: ScopePolicy | None = None, inputs: list[tuple[str, str, str]] | None = None,
@@ -87,15 +90,19 @@ def run_red_team(
         if not policy or not inputs or snapshot is not None:
             raise ValueError("Importar exportaciones requiere política y archivos, sin snapshot.")
         _, facts = analyze_exports(policy, inputs)
-        return runtime.complete(
+        findings = list(to_blue_case(facts).findings)
+        updated = runtime.complete(
             state, agent="red_team", query="Auditoría de configuración y validación de evidencias",
-            findings=list(to_blue_case(facts).findings), sensitivity="forensic",
+            findings=findings, sensitivity="forensic",
         )
-    findings = review_http_snapshot(
-        state["sanitized_context"] if snapshot is None else snapshot,
-        target_scope=state["target_scope"], aegisdoc=runtime.aegisdoc,
-    )
-    return runtime.complete(
-        state, agent="red_team", query="OWASP Top 10 controles de acceso CORS y configuraciones inseguras",
-        findings=findings,
-    )
+    else:
+        findings = review_http_snapshot(
+            state["sanitized_context"] if snapshot is None else snapshot,
+            target_scope=state["target_scope"], aegisdoc=runtime.aegisdoc,
+        )
+        updated = runtime.complete(
+            state, agent="red_team", query="OWASP Top 10 controles de acceso CORS y configuraciones inseguras",
+            findings=findings,
+        )
+    validate_report(runtime, findings, updated["artifacts"])
+    return updated
