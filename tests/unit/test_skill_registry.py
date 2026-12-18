@@ -46,7 +46,9 @@ def test_registry_rejects_duplicate_and_missing_implementations():
 @pytest.mark.parametrize("agent", ["aegis", "ai_safety", "blue_team", "cloud_sec", "red_team", "unknown"])
 def test_unassigned_agents_have_no_permissions(agent):
     executor = load_executor()
-    assert not executor.allowed(agent, "lite")
+    assert SKILL not in executor.allowed(agent, "lite")
+    if agent not in ("aegis", "ai_safety"):
+        assert not executor.allowed(agent, "lite")
     with pytest.raises(SkillPermissionError):
         executor.execute(request_for(agent), agent_id=agent, profile="lite")
 

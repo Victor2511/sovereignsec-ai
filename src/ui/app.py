@@ -21,6 +21,7 @@ from src.memory.session_store import SessionStoreError
 from src.runtime.dependencies import create_runtime
 from src.runtime.profile_manager import load_profile
 from src.state.security_state import ProfileType, SecurityState
+from src.ui.privacy_summary import redaction_caption
 from src.ui.ai_safety import show_ai_safety
 from src.ui.design import masthead, page_intro, panel_title, profile_details
 from src.ui.dfir import show_dfir_case
@@ -226,6 +227,10 @@ def _render_redaction_output(
     m2.metric("Clasificación", sensitivity)
     m3.metric("Reglas / registros", len(redaction_log))
     m4.metric("Candidatos evaluados (IA)", int(agent_artifact.get("candidates_evaluated", 0)))
+
+    summary = redaction_caption((agent_state.get("artifacts") or {}).get("aegis_redaction_summary"))
+    if summary:
+        st.caption(summary)
 
     if agent_artifact:
         mode_lbl = "LLM local + heurística" if agent_artifact.get("llm_enabled") else "Heurística local (sin LLM)"

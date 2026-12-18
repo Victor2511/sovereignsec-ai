@@ -40,11 +40,14 @@ def test_inventory_matches_default_permissions_and_cli():
     executor = load_executor()
     shared = ["shared.summarize", "shared.word_count"]
     specific = {"grc": "grc.evidence_coverage", "report": "report.validate_references"}
-    assert data["registered"] == sorted(data["skills"]) == sorted([*specific.values(), *shared])
+    privacy = {"aegis": "aegis.redaction_summary", "ai_safety": "ai_safety.risk_classification"}
+    assert data["registered"] == sorted(data["skills"]) == sorted([*specific.values(), *shared, *privacy.values()])
     assert len(data["agents"]) == 7
-    assert data["grant_count"] == 12
+    assert data["grant_count"] == 16
     for name, agent in data["agents"].items():
         expected = [specific[name], *shared] if name in specific else []
+        if name in privacy:
+            expected = [privacy[name]]
         assert agent["assigned"] == expected
         for profile in ("lite", "full"):
             assert agent["effective"][profile] == sorted(executor.allowed(name, profile)) == expected

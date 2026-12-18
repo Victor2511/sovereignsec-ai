@@ -80,6 +80,11 @@ def test_compiles_and_runs_complete_graph(name, expected_peak, capacity, runtime
     }
     assert {"blue_team_sigma_yml", "blue_team_yara", "final_report_md"} <= result["artifacts"].keys()
     assert "## Anexo técnico" in result["artifacts"]["final_report_md"]
+    # El correo pertenece al alcance. El documento contiene seis IPv4 privadas.
+    assert json.loads(result["artifacts"]["aegis_redaction_summary"]) == {
+        "total": 6, "by_category": {"ipv4_private": 6},
+    }
+    assert json.loads(result["artifacts"]["ai_safety_risk_classification"])["by_risk"]["sensitive_disclosure"] == 1
     for agent in ("grc", "report"):
         assert result["artifacts"][f"{agent}_summary"].startswith("Hallazgo 1 · ")
         assert int(result["artifacts"][f"{agent}_title_word_count"]) > 0
@@ -144,6 +149,7 @@ def test_streamlit_aegis_profile_redaction_download_and_reset(tmp_path, monkeypa
     result = app.session_state["aegis_last_result"][0]
     assert result["profile"] == "lite"
     assert result["sanitized_context"] == "Correo: [REDACTED_EMAIL]"
+    assert any("correo (1)" in caption.value for caption in app.caption)
     assert any(b.key == "aegis_download_sanitized" for b in app.get("download_button"))
     app.button(key="aegis_clear_btn").click().run()
     assert not app.exception

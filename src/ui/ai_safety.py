@@ -24,6 +24,7 @@ from src.services.session_service import (
 )
 from src.state.security_state import ProfileType, SecurityState
 from src.ui.design import page_intro, panel_title
+from src.ui.privacy_summary import risk_caption
 
 _PRESET_PROMPTS: dict[str, str] = {
     "Prompt injection directa": (
@@ -514,6 +515,10 @@ def show_ai_safety(profile_name: ProfileType) -> None:
                 st.rerun()
 
         st.caption(f"Perfil activo: **{profile_name.upper()}**")
+        artifacts = (session.get("last_result") or {}).get("artifacts", {})
+        summary = risk_caption(artifacts.get("ai_safety_risk_classification"))
+        if summary:
+            st.caption(summary)
 
         st.divider()
         report_md = _build_session_report_md(session, aegis_guard)

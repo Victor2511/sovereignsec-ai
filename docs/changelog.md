@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- Se añadieron [estadísticas de redacción y clasificación de riesgos de IA](fase-13-privacidad-ia.md) con permisos exclusivos y trazas locales. Las nuevas decisiones contextuales de Aegis conservan categorías y recuentos sin incluir los nombres originales.
+
 - Se añadieron [cobertura documental de GRC y validación de referencias de Report](fase-12-skills-grc-report.md) con permisos independientes en lite y full, resultados JSON y avisos en los informes.
 
 - Se unificaron las identidades del [catálogo de skills y la auditoría](fase-11-catalogo-skills.md). El comando `python -m src.skills` permite revisar las asignaciones y los permisos efectivos de los siete agentes.

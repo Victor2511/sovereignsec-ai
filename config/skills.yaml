@@ -1,5 +1,11 @@
 # El catálogo solo admite implementaciones incluidas en el registro de código.
 skills:
+  aegis.redaction_summary:
+    enabled: true
+    profiles: [lite, full]
+  ai_safety.risk_classification:
+    enabled: true
+    profiles: [lite, full]
   shared.word_count:
     enabled: true
     profiles: [lite, full]

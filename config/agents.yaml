@@ -1,7 +1,7 @@
-# Una lista vacía no concede capacidades. Solo GRC y Report consultan el catálogo.
+# Una lista vacía no concede capacidades.
 agents:
-  aegis: {enabled: true, skills: []}
-  ai_safety: {enabled: true, skills: []}
+  aegis: {enabled: true, skills: [aegis.redaction_summary]}
+  ai_safety: {enabled: true, skills: [ai_safety.risk_classification]}
   blue_team: {enabled: true, skills: []}
   cloud_sec: {enabled: true, skills: []}
   grc: {enabled: true, skills: [shared.word_count, shared.summarize, grc.evidence_coverage]}

@@ -126,6 +126,7 @@ class RedactionResult:
     sanitized_context: str
     sensitivity: Sensitivity
     redaction_log: tuple[str, ...]
+    redaction_counts: tuple[tuple[str, int], ...] = ()
 
     @property
     def contains_sensitive_data(self) -> bool:
@@ -305,4 +306,5 @@ class AegisDoc:
             sanitized_context="".join(parts),
             sensitivity=sensitivity,
             redaction_log=tuple(f"{name}: {count}" for name, count in counts.items()),
+            redaction_counts=tuple(counts.items()),
         )

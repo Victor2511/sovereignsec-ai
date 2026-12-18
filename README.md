@@ -19,6 +19,8 @@ Consulta el [catálogo de skills de la fase 11](docs/fase-11-catalogo-skills.md)
 
 La [fase 12](docs/fase-12-skills-grc-report.md) añade dos comprobaciones locales en ambos perfiles. GRC indica qué referencias carecen de evidencia registrada. Report avisa sobre identificadores y referencias vacíos o repetidos. Los avisos permiten continuar con el informe.
 
+La [fase 13](docs/fase-13-privacidad-ia.md) añade las estadísticas de redacción de Aegis y la clasificación de riesgos de AI Safety. Streamlit muestra los recuentos por categoría y la severidad máxima del último análisis. Ambas skills se ejecutan localmente en lite y full.
+
 La [auditoría documental de la fase 9](docs/fase-9-observabilidad.md) es local y está desactivada por defecto. Consulta su estado y las métricas guardadas con `python -m src.observability.metrics`.
 
 El [clasificador documental opcional](docs/fase-7-deep-learning.md) está desactivado por defecto. Consulta su estado con `python -m src.main classify-document --profile full`. La [fase 8](docs/fase-8-entrenamiento-documental.md) permite reproducir el entrenamiento sintético en CPU. Los pesos experimentales quedan fuera del MVP.
