@@ -21,3 +21,5 @@ La [fase 9](fase-9-observabilidad.md) incorpora `src/observability/`. Cada invoc
 La [fase 10](fase-10-cierre.md) cierra la migración con la fábrica compartida de `runtime/dependencies.py`, los adaptadores de ramas de `graph/nodes.py` y la consolidación de `graph/reducers.py`. El cliente de inferencia reside en `intelligence/llm/` y mantiene la ruta anterior para consumidores existentes.
 
 La [fase 11](fase-11-catalogo-skills.md) centraliza los agentes y las implementaciones de confianza en `src/skills/catalog.py`. El ejecutor y la consulta de permisos usan el mismo cargador. La auditoría reconoce las identidades del catálogo independientemente de los permisos concedidos.
+
+La [fase 12](fase-12-skills-grc-report.md) incorpora `grc.evidence_coverage` y `report.validate_references`. El adaptador documental extrae los campos mínimos de la entrada saneada de cada agente. El ejecutor comprueba los permisos y el agente conserva los resultados JSON en `SecurityState.artifacts`.

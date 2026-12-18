@@ -4,6 +4,6 @@ agents:
   ai_safety: {enabled: true, skills: []}
   blue_team: {enabled: true, skills: []}
   cloud_sec: {enabled: true, skills: []}
-  grc: {enabled: true, skills: [shared.word_count, shared.summarize]}
+  grc: {enabled: true, skills: [shared.word_count, shared.summarize, grc.evidence_coverage]}
   red_team: {enabled: true, skills: []}
-  report: {enabled: true, skills: [shared.word_count, shared.summarize]}
+  report: {enabled: true, skills: [shared.word_count, shared.summarize, report.validate_references]}

@@ -5,6 +5,8 @@ from collections.abc import Callable
 from html import escape
 import re
 
+from src.skills.grc.evidence_coverage import Coverage
+from src.skills.report.validate_references import ReferenceValidation
 from src.state.security_state import Finding, SecurityState
 
 _SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -34,7 +36,9 @@ def _clean_md_block(text: str) -> str:
     return cleaned.strip()
 
 
-def render_grc_report(state: SecurityState, scope_clean: str, ordered: list[Finding]) -> str:
+def render_grc_report(
+    state: SecurityState, scope_clean: str, ordered: list[Finding], *, coverage: Coverage | None = None,
+) -> str:
     counts = Counter(finding["severity"] for finding in ordered)
     by_category = Counter(finding["category"] for finding in ordered)
     lines = [
@@ -59,6 +63,15 @@ def render_grc_report(state: SecurityState, scope_clean: str, ordered: list[Find
     if priorities:
         lines.extend(("", "### Hallazgos prioritarios", ""))
         lines.extend(f"- {_literal(entry)}" for entry in priorities.splitlines())
+
+    if coverage and (coverage.total or coverage.unmapped):
+        lines.extend(("", "### Cobertura documental", ""))
+        if coverage.total:
+            lines.append(f"- Referencias con evidencia registrada: {coverage.covered} de {coverage.total}.")
+        if coverage.missing:
+            lines.append(f"- Sin evidencia registrada: {_literal(', '.join(coverage.missing))}.")
+        if coverage.unmapped:
+            lines.append(f"- Hallazgos sin marco o control asociado: {len(coverage.unmapped)}.")
 
     summary = state["artifacts"].get("grc_analysis") or state["artifacts"].get("report_analysis")
     if summary:
@@ -94,7 +107,8 @@ def render_grc_report(state: SecurityState, scope_clean: str, ordered: list[Find
 
 
 def render_security_report(
-    updated: SecurityState, scope: str, ordered: list[Finding], sanitize: Callable[[str], str]
+    updated: SecurityState, scope: str, ordered: list[Finding], sanitize: Callable[[str], str],
+    *, validation: ReferenceValidation | None = None,
 ) -> str:
     counts = Counter(finding["severity"] for finding in ordered)
     lines = [
@@ -108,6 +122,17 @@ def render_security_report(
     if priorities:
         lines.extend(("", "### Hallazgos prioritarios", ""))
         lines.extend(f"- {_literal(entry)}" for entry in priorities.splitlines())
+    if validation:
+        checks = (
+            ("Identificador ausente", validation.missing_ids),
+            ("Identificador repetido", validation.duplicate_ids),
+            ("Referencia ausente o vacía", validation.missing_references),
+            ("Referencia repetida en el mismo hallazgo", validation.duplicate_references),
+        )
+        issues = [f"- {label}: {len(rows)}." for label, rows in checks if rows]
+        if issues:
+            lines.extend(("", "### Referencias por revisar", "", *issues))
+
     summary = updated["artifacts"].get("report_analysis")
     if summary:
         lines.extend(("", "### Síntesis asistida", "", f"> {_literal(summary)}"))

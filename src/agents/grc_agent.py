@@ -3,7 +3,7 @@
 from hashlib import sha256
 
 from src.agents._common import AgentRuntime
-from src.agents._document_skills import enrich_document
+from src.agents._document_skills import check_coverage, enrich_document
 from src.observability.tracing import document_agent
 from src.services.report_service import order_findings, render_grc_report
 from src.state.security_state import Finding, SecurityState
@@ -68,12 +68,15 @@ def run_grc(state: SecurityState, runtime: AgentRuntime, *, generate_report: boo
 
     ordered = order_findings(updated["findings"])
     enrich_document(runtime, "grc", ordered, updated["artifacts"])
+    coverage = check_coverage(
+        runtime, [item for item in clean_existing if item["id"] != _GOVERNANCE_GAP.id], updated["artifacts"],
+    )
     if generate_report:
         return {
             **updated,
             "artifacts": {
                 **updated["artifacts"],
-                "final_report_md": render_grc_report(updated, scope_clean, ordered),
+                "final_report_md": render_grc_report(updated, scope_clean, ordered, coverage=coverage),
             },
         }
 

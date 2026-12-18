@@ -17,6 +17,8 @@ Consulta el [cierre de la migración](docs/fase-10-cierre.md) para revisar las r
 
 Consulta el [catálogo de skills de la fase 11](docs/fase-11-catalogo-skills.md) con `python -m src.skills`. El comando muestra las implementaciones registradas, las asignaciones y los permisos efectivos por agente y perfil sin ejecutar las skills.
 
+La [fase 12](docs/fase-12-skills-grc-report.md) añade dos comprobaciones locales en ambos perfiles. GRC indica qué referencias carecen de evidencia registrada. Report avisa sobre identificadores y referencias vacíos o repetidos. Los avisos permiten continuar con el informe.
+
 La [auditoría documental de la fase 9](docs/fase-9-observabilidad.md) es local y está desactivada por defecto. Consulta su estado y las métricas guardadas con `python -m src.observability.metrics`.
 
 El [clasificador documental opcional](docs/fase-7-deep-learning.md) está desactivado por defecto. Consulta su estado con `python -m src.main classify-document --profile full`. La [fase 8](docs/fase-8-entrenamiento-documental.md) permite reproducir el entrenamiento sintético en CPU. Los pesos experimentales quedan fuera del MVP.

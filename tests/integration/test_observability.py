@@ -53,13 +53,14 @@ def test_agents_correlate_without_content_or_output_changes(audit, profile):
     state = _initial_state("RESERVADO", profile)
     result = run_report(run_grc(state, runtime, generate_report=False), runtime)
     rows = events()
-    assert len(rows) == 6
+    assert len(rows) == 8
     assert "RESERVADO" not in audit_log.AUDIT.read_text()
     assert len({e["trace_id"] for e in rows}) == 2
     for agent in ("grc", "report"):
         group = [e for e in rows if e["agent"] == agent]
         assert len({e["trace_id"] for e in group}) == 1
         assert {e["operation"]: e["status"] for e in group} == {
+            ("grc.evidence_coverage" if agent == "grc" else "report.validate_references"): "ok",
             "shared.word_count": "ok", "shared.summarize": "ok", "agent": "degraded"}
     audit.write_text("document_audit: false")
     audit_log.enabled.cache_clear()

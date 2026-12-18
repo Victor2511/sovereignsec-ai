@@ -28,7 +28,8 @@ def request_for(agent="report", profile="lite", name=SKILL):
 def test_default_config_round_trip(agent, profile, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     executor = load_executor()
-    assert executor.allowed(agent, profile) == {SKILL, "shared.summarize"}
+    specific = "grc.evidence_coverage" if agent == "grc" else "report.validate_references"
+    assert executor.allowed(agent, profile) == {SKILL, "shared.summarize", specific}
     request = request_for(agent, profile)
     result = executor.execute(request, agent_id=agent, profile=profile)
     assert result.context == request.context

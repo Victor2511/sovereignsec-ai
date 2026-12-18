@@ -6,3 +6,9 @@ skills:
   shared.summarize:
     enabled: true
     profiles: [lite, full]
+  grc.evidence_coverage:
+    enabled: true
+    profiles: [lite, full]
+  report.validate_references:
+    enabled: true
+    profiles: [lite, full]

@@ -38,11 +38,13 @@ def request(agent, skill, profile="lite"):
 def test_inventory_matches_default_permissions_and_cli():
     data = describe_catalog()
     executor = load_executor()
-    assert data["registered"] == sorted(data["skills"]) == ["shared.summarize", "shared.word_count"]
+    shared = ["shared.summarize", "shared.word_count"]
+    specific = {"grc": "grc.evidence_coverage", "report": "report.validate_references"}
+    assert data["registered"] == sorted(data["skills"]) == sorted([*specific.values(), *shared])
     assert len(data["agents"]) == 7
-    assert data["grant_count"] == 8
+    assert data["grant_count"] == 12
     for name, agent in data["agents"].items():
-        expected = data["registered"] if name in ("grc", "report") else []
+        expected = [specific[name], *shared] if name in specific else []
         assert agent["assigned"] == expected
         for profile in ("lite", "full"):
             assert agent["effective"][profile] == sorted(executor.allowed(name, profile)) == expected

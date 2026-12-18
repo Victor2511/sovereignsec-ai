@@ -3,6 +3,10 @@
 from typing import Literal
 
 from src.core import SkillContext, SkillRequest
+from src.skills.grc.evidence_coverage import Coverage, EvidenceCoverage, EvidenceLink, EvidenceLinks
+from src.skills.report.validate_references import (
+    FindingReferences, References, ReferenceValidation, ValidateReferences,
+)
 from src.skills.shared.summarize import OrderedTitles, Summarize
 from src.skills.shared.word_count import Document, WordCount
 from src.state.security_state import Finding
@@ -39,3 +43,42 @@ def enrich_document(
         count_request = SkillRequest[Document](context=context, payload=document)
         count = executor.execute(count_request, agent_id=agent, profile=profile).output.words
         artifacts[count_key] = str(count)
+
+
+def check_references(
+    runtime: AgentRuntime, clean: list[Finding], artifacts: dict[str, str],
+) -> ReferenceValidation | None:
+    """Usa la entrada saneada para conservar los identificadores repetidos."""
+    artifacts.pop("report_reference_validation", None)
+    executor = runtime.document_skills
+    profile = runtime.profile.name
+    if ValidateReferences.ID not in executor.allowed("report", profile):
+        return None
+    context = SkillContext(agent_id="report", profile=profile, skill_id=ValidateReferences.ID)
+    payload = References(findings=tuple(
+        FindingReferences(identifier=item["id"], frameworks=tuple(item["frameworks"])) for item in clean
+    ))
+    request = SkillRequest[References](context=context, payload=payload)
+    result = executor.execute(request, agent_id="report", profile=profile).output
+    artifacts["report_reference_validation"] = result.model_dump_json()
+    return result
+
+
+def check_coverage(
+    runtime: AgentRuntime, clean: list[Finding], artifacts: dict[str, str],
+) -> Coverage | None:
+    """Entrega solo referencias saneadas y presencia de evidencia."""
+    artifacts.pop("grc_evidence_coverage", None)
+    executor = runtime.document_skills
+    profile = runtime.profile.name
+    if EvidenceCoverage.ID not in executor.allowed("grc", profile):
+        return None
+    context = SkillContext(agent_id="grc", profile=profile, skill_id=EvidenceCoverage.ID)
+    payload = EvidenceLinks(findings=tuple(
+        EvidenceLink(frameworks=tuple(item["frameworks"]), has_evidence=bool(item["evidence_sanitized"].strip()))
+        for item in clean
+    ))
+    request = SkillRequest[EvidenceLinks](context=context, payload=payload)
+    result = executor.execute(request, agent_id="grc", profile=profile).output
+    artifacts["grc_evidence_coverage"] = result.model_dump_json()
+    return result
