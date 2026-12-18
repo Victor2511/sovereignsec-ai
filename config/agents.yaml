@@ -1,0 +1,9 @@
+# Una lista vacía no concede capacidades. El grafo del MVP sigue independiente.
+agents:
+  aegis: {enabled: true, skills: []}
+  ai_safety: {enabled: true, skills: []}
+  blue_team: {enabled: true, skills: []}
+  cloud_sec: {enabled: true, skills: []}
+  grc: {enabled: true, skills: [shared.word_count]}
+  red_team: {enabled: true, skills: []}
+  report: {enabled: true, skills: [shared.word_count]}

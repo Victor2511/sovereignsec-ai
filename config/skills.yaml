@@ -1,0 +1,5 @@
+# El catálogo solo admite implementaciones incluidas en el registro de código.
+skills:
+  shared.word_count:
+    enabled: true
+    profiles: [lite, full]

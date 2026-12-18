@@ -2,4 +2,6 @@
 
 La [fase 1 de la migración](fase-1-contratos-core.md) define la firma de los agentes de dominio y los contratos tipados de las futuras skills.
 
+La [fase 2](fase-2-registro-permisos.md) incorpora el registro local, la configuración de permisos por agente y perfil y la ejecución explícita de capacidades documentales.
+
 Documentación de diseño modular, contratos de estado (`SecurityState`), módulo transversal **AegisDoc**, perfiles `full`/`lite` y política híbrida controlada de inferencia (`llm_client.py`).
