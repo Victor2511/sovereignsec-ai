@@ -13,6 +13,8 @@ Plataforma autónoma y soberana de ciberseguridad ofensiva, defensiva (SOC), seg
 
 ## Consola y CLI
 
+El [clasificador documental opcional](docs/fase-7-deep-learning.md) está desactivado por defecto. Consulta su estado con `python -m src.main classify-document --profile full`. Esta entrega no incluye pesos entrenados.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell

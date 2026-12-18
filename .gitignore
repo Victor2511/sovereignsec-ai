@@ -24,6 +24,8 @@ data/blue_team_sessions.json.tmp
 models/*.bin
 models/*.gguf
 models/*.safetensors
+models/exported/
+models/checkpoints/
 outputs/
 *.log
 

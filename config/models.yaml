@@ -1,0 +1,6 @@
+# Habilitar únicamente después de validar y registrar pesos locales.
+document_classifier:
+  enabled: false
+  architecture: document_mlp_v1
+  version: null
+  sha256: null

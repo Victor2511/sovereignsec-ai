@@ -1,0 +1,2 @@
+# Inferencia documental opcional en CPU. No se instala desde requirements.txt.
+numpy>=1.26,<3

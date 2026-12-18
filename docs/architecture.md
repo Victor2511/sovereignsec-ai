@@ -12,4 +12,6 @@ La [fase 5](fase-5-caso-blue-team.md) mantiene la API de `blue_team_case.py` par
 
 La [fase 6](fase-6-intelligence.md) separa la inferencia LLM, los embeddings locales y la recuperación de contexto en `src/intelligence/`. ChromaDB sigue a cargo de la persistencia y la búsqueda vectorial.
 
+La [fase 7](fase-7-deep-learning.md) incorpora inferencia documental opcional en CPU con pesos locales y activación explícita para el perfil full. El flujo del MVP no depende del clasificador.
+
 Documentación de diseño modular, contratos de estado (`SecurityState`), módulo transversal **AegisDoc**, perfiles `full`/`lite` y política híbrida controlada de inferencia (`llm_client.py`).

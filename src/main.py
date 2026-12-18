@@ -84,11 +84,36 @@ def _dfir(options) -> int:
     return 0
 
 
+def _classify_document(options) -> int:
+    from src.intelligence.deep_learning import DocumentClassifier
+    from src.intelligence.deep_learning.inference import MAX_DOCUMENT_BYTES
+
+    classifier = DocumentClassifier(load_profile(options.profile))
+    if options.file is None or classifier.status != "ready":
+        print(json.dumps({"status": classifier.status, "version": classifier.version}))
+        available = classifier.status in ("ready", "disabled", "profile_disabled")
+        return 0 if options.file is None and available else 1
+    try:
+        raw = _read_file(options.file, limit=MAX_DOCUMENT_BYTES)
+        if len(raw) > MAX_DOCUMENT_BYTES:
+            raise ValueError("Documento demasiado grande.")
+        text = raw.decode("utf-8-sig")
+    except (OSError, ValueError):
+        print(json.dumps({"status": "invalid_input", "version": classifier.version}))
+        return 1
+    result = classifier.classify(text)
+    print(json.dumps(asdict(result), ensure_ascii=False))
+    return 0 if result.status == "ok" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="SovereignSec AI v2.0")
     commands = parser.add_subparsers(dest="command")
     check = commands.add_parser("check", help="Valida el perfil, la memoria local y el grafo.")
     check.add_argument("--profile", choices=("lite", "full"))
+    classify = commands.add_parser("classify-document", help="Consulta o usa el clasificador documental local.")
+    classify.add_argument("--profile", choices=("lite", "full"))
+    classify.add_argument("--file", type=Path, help="Texto UTF-8 de hasta 64 KiB. Sin archivo, muestra el estado.")
     run = commands.add_parser("run", help="Analiza evidencia local e imprime el reporte Markdown.")
     run.add_argument("--profile", choices=("lite", "full"))
     run.add_argument("--scenario", choices=tuple(SCENARIOS), default="SovereignSec AI")
@@ -128,6 +153,8 @@ def main(argv: list[str] | None = None) -> int:
     options = parser.parse_args(argv)
 
     try:
+        if options.command == "classify-document":
+            return _classify_document(options)
         if options.command == "check_kali_tools":
             policy = load_scope(options.scope) if options.scope else None
             result = check_kali_tools(options.distro, policy=policy, install_jq=options.install_jq)
