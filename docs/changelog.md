@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- Se separaron [LLM, embeddings y RAG](fase-6-intelligence.md) con compatibilidad para el cliente anterior y los índices locales del MVP.
+
 - Se reorganizaron los [servicios del caso Blue Team](fase-5-caso-blue-team.md) y se conservaron las rutas públicas utilizadas por la CLI y Streamlit.
 
 - Se separaron los [servicios de informes y sesiones](fase-4-servicios-sesiones.md). Los cuatro historiales usan almacenamiento JSON con escritura atómica y migración que conserva los archivos originales.

@@ -1,7 +1,6 @@
 """Grafo de análisis pasivo y consolidación de informes para ambos perfiles."""
 
 from dataclasses import dataclass
-from itertools import zip_longest
 from pathlib import PureWindowsPath
 from typing import Literal, NotRequired, cast
 from uuid import uuid4
@@ -19,9 +18,10 @@ from src.agents.grc_agent import run_grc
 from src.agents.red_team_agent import run_red_team
 from src.agents.report_agent import run_report
 from src.core import BaseAgent
+from src.intelligence.llm import LLMClient
+from src.intelligence.rag import interleave_controls, retrieve_controls
 from src.memory.chroma_store import ChromaStore
 from src.privacy.aegisdoc import AegisDoc
-from src.runtime.llm_client import LLMClient
 from src.runtime.profile_manager import RuntimeProfile, load_profile
 from src.state.security_state import ProfileType, SecurityState
 from src.tools.pcap_ingestor import CAPTURE_SUFFIXES
@@ -107,14 +107,13 @@ def _join_nodes(names: list[str], top_k: int):
             redactions.extend(result["redaction_log"])
             controls.append(result["retrieved_controls"])
             sensitive |= result["contains_sensitive_data"]
-        interleaved = [item for group in zip_longest(*controls) for item in group if item is not None]
         return {
             "findings": list(findings.values()),
             "artifacts": artifacts,
             "errors": list(dict.fromkeys(errors)),
             "redaction_log": list(dict.fromkeys(redactions)),
             "contains_sensitive_data": sensitive,
-            "retrieved_controls": list(dict.fromkeys(interleaved))[:top_k],
+            "retrieved_controls": interleave_controls(controls, top_k=top_k),
         }
 
     return merge
@@ -131,7 +130,10 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
         capture = evidence.kind == "logs" and PureWindowsPath(evidence.filename).suffix.lower() in CAPTURE_SUFFIXES
         context = runtime.aegisdoc.sanitize(evidence.text, sensitivity="forensic" if capture else "public")
         runtime.store.seed_baseline_controls()
-        controls = runtime.store.query_controls(_BASELINE_QUERIES[evidence.kind])[:runtime.profile.rag_top_k]
+        controls = retrieve_controls(
+            runtime.store, _BASELINE_QUERIES[evidence.kind],
+            aegisdoc=runtime.aegisdoc, top_k=runtime.profile.rag_top_k,
+        )
         return {
             **context.as_state_update(),
             "target_scope": scope.sanitized_context,
@@ -143,7 +145,7 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
                 *(f"Evidencia · {entry}" for entry in context.redaction_log),
                 *(["Evidencia · resumen forense saneado durante la ingesta"] if capture else []),
             ],
-            "retrieved_controls": [runtime.aegisdoc.sanitize(control).sanitized_context for control in controls],
+            "retrieved_controls": controls,
         }
 
     domain_agents: dict[str, BaseAgent] = {

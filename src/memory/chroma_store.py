@@ -1,23 +1,19 @@
 """Memoria vectorial persistente con saneamiento previo y búsqueda sin conexión."""
 
-import re
-import unicodedata
-from hashlib import blake2b, sha256
-from itertools import chain, pairwise
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
 import chromadb
 from chromadb.config import Settings
 
+from src.intelligence.embeddings import embed as _embed
 from src.privacy.aegisdoc import AegisDoc, Sensitivity
 from src.runtime.profile_manager import PROJECT_ROOT, RuntimeProfile, load_environment, load_profile
 from src.state.security_state import Finding
 
 CollectionName = Literal["semantic_grc", "episodic_findings", "procedural_playbooks"]
 _COLLECTIONS: tuple[CollectionName, ...] = ("semantic_grc", "episodic_findings", "procedural_playbooks")
-_VECTOR_SIZE = 1024
-_TOKEN = re.compile(r"[^\W_]+(?:[.-][^\W_]+)*")
 
 # Referencias de las ediciones usadas en los resúmenes propios de este catálogo:
 # https://www.iso.org/standard/27001
@@ -55,20 +51,6 @@ _BASELINE_CONTROLS = (
     ("OWASP LLM Top 10:2025", "LLM05:2025", "Procesamiento inseguro de salidas",
      "Validar y codificar las salidas del modelo antes de pasarlas a otros componentes."),
 )
-
-
-def _embed(text: str) -> list[float]:
-    # El hash de términos y pares de términos es estable entre procesos y no descarga modelos.
-    normalized = unicodedata.normalize("NFKD", text.casefold())
-    words = _TOKEN.findall("".join(char for char in normalized if not unicodedata.combining(char)))
-    vector = [0.0] * _VECTOR_SIZE
-    phrases = (f"{left} {right}" for left, right in pairwise(words))
-    for token in chain(words, phrases):
-        digest = blake2b(token.encode("utf-8"), digest_size=4).digest()
-        bucket = int.from_bytes(digest, "little") % _VECTOR_SIZE
-        vector[bucket] += -1.0 if digest[-1] & 1 else 1.0
-    norm = sum(weight * weight for weight in vector) ** 0.5
-    return [weight / norm for weight in vector] if norm else vector
 
 
 class ChromaStore:

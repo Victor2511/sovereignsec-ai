@@ -10,4 +10,6 @@ La [fase 4](fase-4-servicios-sesiones.md) separa la composición de informes y l
 
 La [fase 5](fase-5-caso-blue-team.md) mantiene la API de `blue_team_case.py` para la CLI y Streamlit y separa la gestión de evidencias, las consultas, la ordenación de referencias y los informes en `src/services/blue_team/`.
 
+La [fase 6](fase-6-intelligence.md) separa la inferencia LLM, los embeddings locales y la recuperación de contexto en `src/intelligence/`. ChromaDB sigue a cargo de la persistencia y la búsqueda vectorial.
+
 Documentación de diseño modular, contratos de estado (`SecurityState`), módulo transversal **AegisDoc**, perfiles `full`/`lite` y política híbrida controlada de inferencia (`llm_client.py`).
