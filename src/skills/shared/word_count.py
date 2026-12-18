@@ -16,8 +16,10 @@ class Count(BaseModel):
 
 
 class WordCount(BaseSkill[Document, Count]):
+    ID = "shared.word_count"
+
     def __init__(self) -> None:
-        super().__init__("shared.word_count", Document, Count)
+        super().__init__(self.ID, Document, Count)
 
     def run(self, payload: Document, context: SkillContext) -> Count:
         return Count(words=len(payload.text.split()))

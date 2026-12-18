@@ -17,6 +17,10 @@ class SkillRegistry:
             entries[skill.skill_id] = skill
         self._entries = MappingProxyType(entries)
 
+    @property
+    def ids(self) -> frozenset[str]:
+        return frozenset(self._entries)
+
     def resolve(self, skill_id: str) -> BaseSkill:
         try:
             return self._entries[skill_id]

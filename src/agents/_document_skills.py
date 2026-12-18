@@ -3,8 +3,8 @@
 from typing import Literal
 
 from src.core import SkillContext, SkillRequest
-from src.skills.shared.summarize import OrderedTitles
-from src.skills.shared.word_count import Document
+from src.skills.shared.summarize import OrderedTitles, Summarize
+from src.skills.shared.word_count import Document, WordCount
 from src.state.security_state import Finding
 
 from ._common import AgentRuntime
@@ -26,15 +26,15 @@ def enrich_document(
     artifacts.pop(summary_key, None)
     artifacts.pop(count_key, None)
 
-    if "shared.summarize" in allowed:
-        context = SkillContext(agent_id=agent, profile=profile, skill_id="shared.summarize")
+    if Summarize.ID in allowed:
+        context = SkillContext(agent_id=agent, profile=profile, skill_id=Summarize.ID)
         request = SkillRequest[OrderedTitles](context=context, payload=OrderedTitles(titles=titles))
         summary = executor.execute(request, agent_id=agent, profile=profile).output.text
         if summary:
             artifacts[summary_key] = summary
 
-    if "shared.word_count" in allowed:
-        context = SkillContext(agent_id=agent, profile=profile, skill_id="shared.word_count")
+    if WordCount.ID in allowed:
+        context = SkillContext(agent_id=agent, profile=profile, skill_id=WordCount.ID)
         document = Document(text="\n".join(titles))
         count_request = SkillRequest[Document](context=context, payload=document)
         count = executor.execute(count_request, agent_id=agent, profile=profile).output.words

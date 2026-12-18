@@ -1,7 +1,7 @@
 """Carga explícita de YAML local. No se resuelven rutas de módulos desde YAML."""
 
 from pathlib import Path
-from typing import Literal
+from typing import get_args
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -10,14 +10,11 @@ from src.core import SkillContractError
 from src.core.contracts import SkillId
 from src.state.security_state import ProfileType
 
+from .catalog import AGENTS, AgentId, build_registry
 from .executor import SkillExecutor
 from .permissions import SkillPermissions
-from .registry import SkillRegistry
-from .shared.summarize import Summarize
-from .shared.word_count import WordCount
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
-AgentId = Literal["aegis", "ai_safety", "blue_team", "cloud_sec", "grc", "red_team", "report"]
 
 
 class SkillConfigError(ValueError):
@@ -61,9 +58,8 @@ def _read(path: Path):
         raise SkillConfigError(f"No se pudo leer {path.name}.") from exc
 
 
-def load_executor(config_dir: Path = CONFIG_DIR) -> SkillExecutor:
-    """Construye una instantánea completa o falla antes de publicar permisos."""
-    registry = SkillRegistry([WordCount(), Summarize()])
+def _load(config_dir: Path):
+    registry = build_registry()
     try:
         catalog = _Catalog.model_validate(_read(config_dir / "skills.yaml")).skills
         agents = _Assignments.model_validate(_read(config_dir / "agents.yaml")).agents
@@ -88,4 +84,32 @@ def load_executor(config_dir: Path = CONFIG_DIR) -> SkillExecutor:
             skill = catalog[name]
             if agent.enabled and skill.enabled:
                 grants.update((agent_id, profile, name) for profile in skill.profiles)
-    return SkillExecutor(registry, SkillPermissions(frozenset(grants)))
+    return registry, SkillPermissions(frozenset(grants)), catalog, agents
+
+
+def load_executor(config_dir: Path = CONFIG_DIR) -> SkillExecutor:
+    """Construye una instantánea completa o falla antes de publicar permisos."""
+    registry, permissions, _, _ = _load(config_dir)
+    return SkillExecutor(registry, permissions)
+
+
+def describe_catalog(config_dir: Path = CONFIG_DIR) -> dict:
+    """Informe independiente de los documentos y de las sesiones del usuario."""
+    registry, permissions, catalog, agents = _load(config_dir)
+    return {
+        "registered": sorted(registry.ids),
+        "skills": {name: catalog[name].model_dump() for name in sorted(catalog)},
+        "agents": {
+            name: {
+                "configured": name in agents,
+                "enabled": name in agents and agents[name].enabled,
+                "assigned": sorted(agents[name].skills) if name in agents else [],
+                "effective": {
+                    profile: sorted(permissions.allowed(name, profile))
+                    for profile in get_args(ProfileType)
+                },
+            }
+            for name in AGENTS
+        },
+        "grant_count": len(permissions.grants),
+    }

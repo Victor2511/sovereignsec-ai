@@ -3,9 +3,9 @@
 from dataclasses import dataclass
 
 from src.core import SkillRequest, SkillResult
-from src.observability.tracing import observe
 from src.state.security_state import ProfileType
 
+from .catalog import known_skill
 from .permissions import SkillPermissionError, SkillPermissions
 from .registry import SkillRegistry
 
@@ -20,9 +20,11 @@ class SkillExecutor:
 
     def execute(self, request: SkillRequest, *, agent_id: str, profile: ProfileType) -> SkillResult:
         """El llamador toma agente y perfil del runtime, nunca del documento recibido."""
+        # Evita cargar la instrumentación al consultar solamente el catálogo.
+        from src.observability.tracing import observe
+
         context = request.context
-        known = context.skill_id in ("shared.summarize", "shared.word_count")
-        operation = context.skill_id if known else "unknown_skill"
+        operation = context.skill_id if known_skill(context.skill_id) else "unknown_skill"
         with observe(operation, profile, agent_id, denied=SkillPermissionError):
             if (agent_id, profile) != (context.agent_id, context.profile):
                 raise SkillPermissionError("El contexto no coincide con el llamador.")

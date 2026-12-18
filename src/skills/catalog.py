@@ -1,0 +1,29 @@
+"""Identidades de confianza compartidas por configuración, ejecución y auditoría."""
+
+from typing import Literal, get_args
+
+from src.core import SkillContractError
+
+from .registry import SkillRegistry
+from .shared.summarize import Summarize
+from .shared.word_count import WordCount
+
+AgentId = Literal["aegis", "ai_safety", "blue_team", "cloud_sec", "grc", "red_team", "report"]
+AGENTS = get_args(AgentId)
+
+# Solo se registran clases locales. El YAML nunca elige qué código importar.
+IMPLEMENTATIONS = (WordCount, Summarize)
+
+
+def known_skill(name: str) -> bool:
+    return any(name == implementation.ID for implementation in IMPLEMENTATIONS)
+
+
+def build_registry() -> SkillRegistry:
+    instances = []
+    for implementation in IMPLEMENTATIONS:
+        skill = implementation()
+        if skill.skill_id != implementation.ID:
+            raise SkillContractError("La identidad declarada no coincide con la implementación.")
+        instances.append(skill)
+    return SkillRegistry(instances)

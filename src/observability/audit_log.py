@@ -5,7 +5,10 @@ from threading import Lock
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from src.skills.catalog import AgentId, known_skill
+from src.state.security_state import ProfileType
 
 ROOT = Path(__file__).resolve().parents[2]
 AUDIT = ROOT / "outputs/observability/document.jsonl"
@@ -17,13 +20,20 @@ class Event(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     timestamp_ms: int = Field(ge=0)
     trace_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    operation: Literal["agent", "shared.word_count", "shared.summarize", "unknown_skill", "classifier"]
-    agent: Literal["grc", "report", "other"] | None
-    profile: Literal["full", "lite", "other"]
+    operation: str
+    agent: AgentId | Literal["other"] | None
+    profile: ProfileType | Literal["other"]
     status: Literal["ok", "error", "degraded", "denied", "disabled", "profile_disabled", "invalid_input",
                     "invalid_config", "invalid_model", "missing_model", "missing_dependency", "inference_error"]
     version: str | None = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
     duration_ms: float = Field(ge=0, allow_inf_nan=False)
+
+    @field_validator("operation")
+    @classmethod
+    def validate_operation(cls, value: str) -> str:
+        if value not in ("agent", "classifier", "unknown_skill") and not known_skill(value):
+            raise ValueError("Operación fuera del catálogo.")
+        return value
 
 
 @lru_cache(maxsize=1)

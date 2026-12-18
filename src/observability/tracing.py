@@ -6,6 +6,8 @@ from functools import wraps
 from time import perf_counter_ns, time_ns
 from uuid import uuid4
 
+from src.skills.catalog import AGENTS
+
 from . import audit_log
 
 _trace = ContextVar("document_trace", default=None)
@@ -36,7 +38,7 @@ def observe(operation, profile, agent=None, *, version=None, denied=()):
             audit_log.append(audit_log.Event(
                 timestamp_ms=time_ns() // 1_000_000, trace_id=trace_id,
                 operation=operation, profile=profile if profile in ("lite", "full") else "other",
-                agent=agent if agent in ("grc", "report", None) else "other",
+                agent=agent if agent is None or agent in AGENTS else "other",
                 status=outcome.status, version=version,
                 duration_ms=(perf_counter_ns() - start) / 1_000_000,
             ))

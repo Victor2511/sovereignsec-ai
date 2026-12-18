@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- Se unificaron las identidades del [catálogo de skills y la auditoría](fase-11-catalogo-skills.md). El comando `python -m src.skills` permite revisar las asignaciones y los permisos efectivos de los siete agentes.
+
 - Se cerró la [migración del MVP](fase-10-cierre.md). La CLI, LangGraph y tres vistas de Streamlit comparten la construcción del runtime. Se separaron las ramas paralelas y la consolidación del grafo y se verificaron los adaptadores en uso.
 
 - Se añadió [auditoría documental opcional](fase-9-observabilidad.md) con trazas por llamada de GRC y Report, métricas de skills y resultados por versión del clasificador.

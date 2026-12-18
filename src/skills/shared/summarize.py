@@ -16,8 +16,10 @@ class Summary(BaseModel):
 
 
 class Summarize(BaseSkill[OrderedTitles, Summary]):
+    ID = "shared.summarize"
+
     def __init__(self) -> None:
-        super().__init__("shared.summarize", OrderedTitles, Summary)
+        super().__init__(self.ID, OrderedTitles, Summary)
 
     def run(self, payload: OrderedTitles, context: SkillContext) -> Summary:
         entries = []
