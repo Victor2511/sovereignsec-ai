@@ -23,6 +23,7 @@ from src.runtime.profile_manager import load_profile
 from src.state.security_state import ProfileType, SecurityState
 from src.ui.privacy_summary import redaction_caption
 from src.ui.ai_safety import show_ai_safety
+from src.ui.skill_results import show_local_results
 from src.ui.design import masthead, page_intro, panel_title, profile_details
 from src.ui.dfir import show_dfir_case
 from src.ui.grc import show_grc
@@ -231,6 +232,7 @@ def _render_redaction_output(
     summary = redaction_caption((agent_state.get("artifacts") or {}).get("aegis_redaction_summary"))
     if summary:
         st.caption(summary)
+    show_local_results(agent_state, "aegis")
 
     if agent_artifact:
         mode_lbl = "LLM local + heurística" if agent_artifact.get("llm_enabled") else "Heurística local (sin LLM)"

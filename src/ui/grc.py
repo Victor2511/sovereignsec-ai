@@ -13,6 +13,7 @@ from src.runtime.dependencies import AgentRuntime, create_runtime
 from src.runtime.profile_manager import load_profile
 from src.services.session_service import SessionService, serialize_state as _serialize_state
 from src.state.security_state import Finding, ProfileType, SecurityState, merge_findings
+from src.ui.skill_results import show_local_results, show_imported_results
 from src.ui.design import page_intro, panel_title
 
 
@@ -32,10 +33,10 @@ def _collect_findings_from_session() -> list[Finding]:
     return collected
 
 
-def _ensure_sessions(aegis: AegisDoc, profile_name: ProfileType) -> tuple[dict[str, dict[str, Any]], str]:
+def _ensure_sessions(aegis: AegisDoc) -> tuple[dict[str, dict[str, Any]], str]:
     """Inicializa el almacén de sesiones GRC cargando desde disco si hay historial previo."""
     if "grc_sessions" not in st.session_state:
-        loaded = SessionService("grc").load_conversations(aegis, profile_name)
+        loaded = SessionService("grc").load_conversations(aegis)
         if loaded is not None:
             st.session_state["grc_sessions"], st.session_state["grc_active_session"] = loaded
         else:
@@ -102,7 +103,7 @@ def show_grc(profile_name: ProfileType) -> None:
     )
 
     aegis_guard = AegisDoc()
-    sessions, active_id = _ensure_sessions(aegis_guard, profile_name)
+    sessions, active_id = _ensure_sessions(aegis_guard)
     session = sessions[active_id]
 
     session_findings = _collect_findings_from_session()
@@ -211,6 +212,13 @@ def show_grc(profile_name: ProfileType) -> None:
                 SessionService("grc").save_conversations(sessions, active_id, aegis_guard)
             except Exception as exc:
                 st.error(f"Error al consolidar con el agente GRC: {exc}")
+
+        if session.get("last_result"):
+            show_local_results(base_state, "grc")
+        workflow = st.session_state.get("workflow_last_state")
+        if isinstance(workflow, dict) and workflow.get("artifacts"):
+            show_local_results(workflow, None)
+        show_imported_results()
 
         report_md = (base_state.get("artifacts") or {}).get("final_report_md")
         if report_md:

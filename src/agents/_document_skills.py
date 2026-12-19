@@ -28,6 +28,7 @@ def enrich_document(
     summary_key = f"{agent}_summary"
     count_key = f"{agent}_title_word_count"
     artifacts.pop(summary_key, None)
+    artifacts.pop(f"{summary_key}_empty", None)
     artifacts.pop(count_key, None)
 
     if Summarize.ID in allowed:
@@ -36,6 +37,8 @@ def enrich_document(
         summary = executor.execute(request, agent_id=agent, profile=profile).output.text
         if summary:
             artifacts[summary_key] = summary
+        else:
+            artifacts[f"{summary_key}_empty"] = "1"
 
     if WordCount.ID in allowed:
         context = SkillContext(agent_id=agent, profile=profile, skill_id=WordCount.ID)

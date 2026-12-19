@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- Se integraron los [resultados de skills en la CLI y Streamlit](fase-17-resultados-skills.md) con salida opcional de texto y JSON, paneles locales y un visor independiente en GRC.
+
 - Se corrigieron [tres problemas de integridad](fase-16-integridad.md) en los historiales concurrentes, las colisiones de hallazgos y la retirada de artefactos al combinar ramas.
 
 - Se amplió el [corpus documental sintético y su evaluación](fase-15-calibracion-documental.md) con calibración por temperatura, comparación con el piloto anterior y exportación aislada compatible con el MVP. La activación sigue pendiente de validación.

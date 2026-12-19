@@ -24,6 +24,7 @@ from src.services.session_service import (
     serialize_state as _serialize_result,
 )
 from src.state.security_state import ProfileType, SecurityState
+from src.ui.skill_results import show_local_results
 from src.ui.design import page_intro, panel_title
 from src.ui.privacy_summary import risk_caption
 
@@ -521,6 +522,8 @@ def show_ai_safety(profile_name: ProfileType) -> None:
         summary = risk_caption(artifacts.get("ai_safety_risk_classification"))
         if summary:
             st.caption(summary)
+        if session.get("last_result"):
+            show_local_results(session["last_result"], "ai_safety")
 
         st.divider()
         report_md = _build_session_report_md(session, aegis_guard)

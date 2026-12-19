@@ -31,6 +31,8 @@ La [fase 15](docs/fase-15-calibracion-documental.md) amplía el corpus sintétic
 
 La [fase 16](docs/fase-16-integridad.md) combina cambios independientes de sesiones locales, avisa de conflictos de edición y conserva los hallazgos con identificadores repetidos. Cada rama paralela puede retirar sus propios artefactos. La persistencia usa `filelock`, incluido en las dependencias del proyecto.
 
+La [fase 17](docs/fase-17-resultados-skills.md) permite añadir resultados al informe con `python -m src.main run --skills` o exportarlos con `python -m src.main run --skills json > skills.json`. Abre el JSON en **GRC Líder → Consultar resultados de skills de otra ejecución**. Aegis, AI Safety y GRC también permiten descargar sus resultados locales.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell

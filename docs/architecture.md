@@ -31,3 +31,5 @@ La [fase 14](fase-14-skills-documentales.md) incorpora `src/agents/_domain_docum
 La [fase 15](fase-15-calibracion-documental.md) separa la selección de pesos, la calibración de confianza y la evaluación final. La temperatura queda integrada en la última capa de `document_mlp_v1`. Se conserva el formato NPZ de la fase 7 y se valida la exportación con el clasificador del MVP en una carpeta aislada.
 
 La [fase 16](fase-16-integridad.md) combina cambios independientes de sesiones locales, avisa de conflictos de edición y conserva los hallazgos con identificadores repetidos. Cada rama paralela puede retirar sus propios artefactos. La persistencia usa `filelock`, incluido en las dependencias del proyecto.
+
+La [fase 17](fase-17-resultados-skills.md) incorpora `src/services/skill_results.py` para validar las once asignaciones y presentar sus resultados en la CLI y Streamlit. El formato JSON v1 identifica agente, skill, perfil y estado, y se consulta sin ejecutar el grafo ni incorporar archivos importados al caso.

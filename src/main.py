@@ -19,6 +19,7 @@ from src.red_team.tools import FORMATS
 from src.graph.workflow import EVIDENCE_LABELS, Evidence, build_workflow, run_workflow
 from src.runtime.dependencies import create_runtime
 from src.runtime.profile_manager import load_profile
+from src.services.skill_results import render_skills, skill_report
 from src.tools.endpoint_image import analyze_endpoint_image
 from src.tools.capture_forensics import analyze_capture
 from src.tools.memory_forensics import (
@@ -117,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
     classify.add_argument("--file", type=Path, help="Texto UTF-8 de hasta 64 KiB. Sin archivo, muestra el estado.")
     run = commands.add_parser("run", help="Analiza evidencia local e imprime el reporte Markdown.")
     run.add_argument("--profile", choices=("lite", "full"))
+    run.add_argument("--skills", nargs="?", const="text", choices=("text", "json"),
+                     help="Añade resultados al informe o emite solo JSON con --skills json.")
     run.add_argument("--scenario", choices=tuple(SCENARIOS), default="SovereignSec AI")
     run.add_argument("--scope", help="Alcance de la auditoría.")
     run.add_argument("--evidence-file", type=Path, help="Captura PCAP/PCAPNG o archivo de evidencia.")
@@ -202,7 +205,13 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--kind requiere --evidence-file.")
 
         state = run_workflow(options.scope or scenario.target_scope, evidence, profile=profile.name)
-        print(state["artifacts"]["final_report_md"], end="")
+        results = skill_report(state["artifacts"], state["profile"]) if options.skills else None
+        if results and options.skills == "json":
+            print(results.model_dump_json(indent=2))
+        else:
+            print(state["artifacts"]["final_report_md"], end="")
+            if results:
+                print("\n\n" + render_skills(results))
         return 0
     except ForensicInputError as error:
         print(str(error), file=sys.stderr)
