@@ -34,3 +34,6 @@ outputs/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Originales externos de la fase 21
+data/raw/phase21/

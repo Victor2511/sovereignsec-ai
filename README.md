@@ -39,6 +39,8 @@ La [fase 19](docs/fase-19-automatizacion-calidad.md) añade instalaciones reprod
 
 La [fase 20](docs/fase-20-evaluacion-rag.md) compara la recuperación original con la reordenación léxica opcional `RAG_MODE=hybrid`. Se mantiene `legacy` por defecto para preservar la cobertura en consultas difíciles. Ambos modos comparten el índice actual. Ejecuta `python -m scripts.evaluate_rag` para comparar ambos perfiles en colecciones temporales.
 
+La [fase 21](docs/fase-21-fuentes-documentales.md) registra las fuentes del BOE y Gretel AI en un manifiesto. Recupera los originales locales con `python -m scripts.verify_sources --download` y verifica las huellas sin red con `python -m scripts.verify_sources`.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell
