@@ -1,0 +1,328 @@
+{
+  "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "index": "grc_e5_614241f622f5_cosine_v1",
+  "controls": 14,
+  "threshold": 0.84,
+  "gap": 0.021,
+  "catalog_sha256": "d88de95cf6baeed9ed6040ae270ef4b402dec2f5091126e369ae014fddb26d8e",
+  "datasets": {
+    "rag_v1.json": "20522e623ee8592b9c720d628e2faaa2e80cd7e10fe610ca2f1726c8453b0c02",
+    "rag_en_v1.json": "b691089535bc8223a06444f8f24f2f895b08a7f3a5a336471d9d968e7559abd6"
+  },
+  "lite": {
+    "legacy": {
+      "k": 3,
+      "metrics": {
+        "false_abstention": 0.0,
+        "top1": 0.8222,
+        "mrr": 0.8519,
+        "recall": 0.8778,
+        "precision": 0.3259,
+        "prompt_recall": 0.8778,
+        "abstention": 0.0
+      },
+      "development": {
+        "false_abstention": 0.0,
+        "top1": 0.9167,
+        "mrr": 0.9306,
+        "recall": 0.9306,
+        "precision": 0.3426,
+        "prompt_recall": 0.9306,
+        "abstention": 0.0
+      },
+      "challenge": {
+        "false_abstention": 0.0,
+        "top1": 0.4444,
+        "mrr": 0.537,
+        "recall": 0.6667,
+        "precision": 0.2593,
+        "prompt_recall": 0.6667,
+        "abstention": 0.0
+      },
+      "english": {
+        "false_abstention": 0.0,
+        "top1": 0.0714,
+        "mrr": 0.1905,
+        "recall": 0.3571,
+        "precision": 0.119,
+        "prompt_recall": 0.3571,
+        "abstention": 0.0
+      }
+    },
+    "hybrid": {
+      "k": 3,
+      "metrics": {
+        "false_abstention": 0.0667,
+        "top1": 0.9111,
+        "mrr": 0.9111,
+        "recall": 0.9111,
+        "precision": 0.8519,
+        "prompt_recall": 0.9111,
+        "abstention": 1.0
+      },
+      "development": {
+        "false_abstention": 0.0,
+        "top1": 1.0,
+        "mrr": 1.0,
+        "recall": 1.0,
+        "precision": 0.9259,
+        "prompt_recall": 1.0,
+        "abstention": 1.0
+      },
+      "challenge": {
+        "false_abstention": 0.3333,
+        "top1": 0.5556,
+        "mrr": 0.5556,
+        "recall": 0.5556,
+        "precision": 0.5556,
+        "prompt_recall": 0.5556,
+        "abstention": 1.0
+      },
+      "english": {
+        "false_abstention": 1.0,
+        "top1": 0.0,
+        "mrr": 0.0,
+        "recall": 0.0,
+        "precision": 0.0,
+        "prompt_recall": 0.0,
+        "abstention": 1.0
+      }
+    },
+    "e5": {
+      "k": 3,
+      "metrics": {
+        "false_abstention": 0.1778,
+        "top1": 0.8,
+        "mrr": 0.8111,
+        "recall": 0.8222,
+        "precision": 0.7889,
+        "prompt_recall": 0.8222,
+        "abstention": 0.9231
+      },
+      "development": {
+        "false_abstention": 0.1389,
+        "top1": 0.8611,
+        "mrr": 0.8611,
+        "recall": 0.8611,
+        "precision": 0.8333,
+        "prompt_recall": 0.8611,
+        "abstention": 1.0
+      },
+      "challenge": {
+        "false_abstention": 0.3333,
+        "top1": 0.5556,
+        "mrr": 0.6111,
+        "recall": 0.6667,
+        "precision": 0.6111,
+        "prompt_recall": 0.6667,
+        "abstention": 0.8
+      },
+      "english": {
+        "false_abstention": 0.8571,
+        "top1": 0.1429,
+        "mrr": 0.1429,
+        "recall": 0.1429,
+        "precision": 0.1429,
+        "prompt_recall": 0.1429,
+        "abstention": 1.0
+      }
+    },
+    "e5_hybrid": {
+      "k": 3,
+      "metrics": {
+        "false_abstention": 0.0444,
+        "top1": 0.9333,
+        "mrr": 0.9333,
+        "recall": 0.9333,
+        "precision": 0.8519,
+        "prompt_recall": 0.9333,
+        "abstention": 1.0
+      },
+      "development": {
+        "false_abstention": 0.0,
+        "top1": 1.0,
+        "mrr": 1.0,
+        "recall": 1.0,
+        "precision": 0.912,
+        "prompt_recall": 1.0,
+        "abstention": 1.0
+      },
+      "challenge": {
+        "false_abstention": 0.2222,
+        "top1": 0.6667,
+        "mrr": 0.6667,
+        "recall": 0.6667,
+        "precision": 0.6111,
+        "prompt_recall": 0.6667,
+        "abstention": 1.0
+      },
+      "english": {
+        "false_abstention": 0.8571,
+        "top1": 0.1429,
+        "mrr": 0.1429,
+        "recall": 0.1429,
+        "precision": 0.1429,
+        "prompt_recall": 0.1429,
+        "abstention": 1.0
+      }
+    }
+  },
+  "full": {
+    "legacy": {
+      "k": 6,
+      "metrics": {
+        "false_abstention": 0.0,
+        "top1": 0.8222,
+        "mrr": 0.8667,
+        "recall": 0.9556,
+        "precision": 0.1778,
+        "prompt_recall": 0.9556,
+        "abstention": 0.0
+      },
+      "development": {
+        "false_abstention": 0.0,
+        "top1": 0.9167,
+        "mrr": 0.9375,
+        "recall": 0.9722,
+        "precision": 0.1806,
+        "prompt_recall": 0.9722,
+        "abstention": 0.0
+      },
+      "challenge": {
+        "false_abstention": 0.0,
+        "top1": 0.4444,
+        "mrr": 0.5833,
+        "recall": 0.8889,
+        "precision": 0.1667,
+        "prompt_recall": 0.8889,
+        "abstention": 0.0
+      },
+      "english": {
+        "false_abstention": 0.0,
+        "top1": 0.0714,
+        "mrr": 0.2024,
+        "recall": 0.4286,
+        "precision": 0.0714,
+        "prompt_recall": 0.4286,
+        "abstention": 0.0
+      }
+    },
+    "hybrid": {
+      "k": 6,
+      "metrics": {
+        "false_abstention": 0.0667,
+        "top1": 0.9111,
+        "mrr": 0.9111,
+        "recall": 0.9111,
+        "precision": 0.8519,
+        "prompt_recall": 0.9111,
+        "abstention": 1.0
+      },
+      "development": {
+        "false_abstention": 0.0,
+        "top1": 1.0,
+        "mrr": 1.0,
+        "recall": 1.0,
+        "precision": 0.9259,
+        "prompt_recall": 1.0,
+        "abstention": 1.0
+      },
+      "challenge": {
+        "false_abstention": 0.3333,
+        "top1": 0.5556,
+        "mrr": 0.5556,
+        "recall": 0.5556,
+        "precision": 0.5556,
+        "prompt_recall": 0.5556,
+        "abstention": 1.0
+      },
+      "english": {
+        "false_abstention": 1.0,
+        "top1": 0.0,
+        "mrr": 0.0,
+        "recall": 0.0,
+        "precision": 0.0,
+        "prompt_recall": 0.0,
+        "abstention": 1.0
+      }
+    },
+    "e5": {
+      "k": 6,
+      "metrics": {
+        "false_abstention": 0.1778,
+        "top1": 0.8,
+        "mrr": 0.8111,
+        "recall": 0.8222,
+        "precision": 0.7889,
+        "prompt_recall": 0.8222,
+        "abstention": 0.9231
+      },
+      "development": {
+        "false_abstention": 0.1389,
+        "top1": 0.8611,
+        "mrr": 0.8611,
+        "recall": 0.8611,
+        "precision": 0.8333,
+        "prompt_recall": 0.8611,
+        "abstention": 1.0
+      },
+      "challenge": {
+        "false_abstention": 0.3333,
+        "top1": 0.5556,
+        "mrr": 0.6111,
+        "recall": 0.6667,
+        "precision": 0.6111,
+        "prompt_recall": 0.6667,
+        "abstention": 0.8
+      },
+      "english": {
+        "false_abstention": 0.8571,
+        "top1": 0.1429,
+        "mrr": 0.1429,
+        "recall": 0.1429,
+        "precision": 0.1429,
+        "prompt_recall": 0.1429,
+        "abstention": 1.0
+      }
+    },
+    "e5_hybrid": {
+      "k": 6,
+      "metrics": {
+        "false_abstention": 0.0444,
+        "top1": 0.9333,
+        "mrr": 0.9333,
+        "recall": 0.9333,
+        "precision": 0.8519,
+        "prompt_recall": 0.9333,
+        "abstention": 1.0
+      },
+      "development": {
+        "false_abstention": 0.0,
+        "top1": 1.0,
+        "mrr": 1.0,
+        "recall": 1.0,
+        "precision": 0.912,
+        "prompt_recall": 1.0,
+        "abstention": 1.0
+      },
+      "challenge": {
+        "false_abstention": 0.2222,
+        "top1": 0.6667,
+        "mrr": 0.6667,
+        "recall": 0.6667,
+        "precision": 0.6111,
+        "prompt_recall": 0.6667,
+        "abstention": 1.0
+      },
+      "english": {
+        "false_abstention": 0.8571,
+        "top1": 0.1429,
+        "mrr": 0.1429,
+        "recall": 0.1429,
+        "precision": 0.1429,
+        "prompt_recall": 0.1429,
+        "abstention": 1.0
+      }
+    }
+  }
+}

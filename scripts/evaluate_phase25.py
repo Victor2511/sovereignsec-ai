@@ -12,16 +12,12 @@ from scripts.train_document import write_json
 from src.intelligence.deep_learning.architectures.document_classifier import DocumentMLP, LABELS
 from src.intelligence.deep_learning.evaluation.metrics import centroid_predictions, metrics
 from src.intelligence.embeddings import embed
+from src.intelligence.embeddings.e5 import SPEC
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.profile_manager import PROJECT_ROOT
 
 MODELS = {
-    "e5": {
-        "repo": "intfloat/multilingual-e5-small", "folder": "model", "license": "MIT",
-        "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3", "prefix": "query: ",
-        "model.onnx": "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88",
-        "tokenizer.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
-    },
+    "e5": SPEC,
     "minilm": {
         "repo": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
         "folder": "mini", "license": "Apache-2.0",

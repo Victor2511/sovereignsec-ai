@@ -3,6 +3,7 @@
 from collections import Counter
 from math import log
 import re
+from statistics import median
 
 from src.intelligence.embeddings.lexical import lexical_vector
 
@@ -48,3 +49,33 @@ def rank_controls(query: str, candidates: list[str], limit: int, *, relevant_onl
     # En el contexto del agente se descartan coincidencias débiles y relleno vectorial.
     threshold = best * 0.35 if relevant_only else 0
     return [candidates[i] for i in ranked[:limit] if scores[i] >= threshold]
+
+
+MIN_COSINE = 0.84
+MAX_GAP = 0.021
+MIN_CONTRAST = 0.04
+
+
+def semantic_controls(matches: list[tuple[str, float]], limit: int) -> list[str]:
+    """Filtra por similitud absoluta y proximidad al primer resultado."""
+    if not matches:
+        return []
+    best = matches[0][1]
+    if best < MIN_COSINE:
+        # Una consulta en otro idioma puede destacar sin alcanzar el umbral absoluto.
+        if len(matches) >= 5 and best - median(score for _, score in matches) >= MIN_CONTRAST:
+            return [matches[0][0]][:limit]
+        return []
+    threshold = max(MIN_COSINE, best - MAX_GAP)
+    return [doc for doc, score in matches[:limit] if score >= threshold]
+
+
+def fuse_controls(query: str, lexical: list[str], semantic: list[str], limit: int) -> list[str]:
+    """Fusión por rango recíproco. Un código explícito restringe las referencias admisibles."""
+    if any(_CODE.fullmatch(term) for term in lexical_vector(query)):
+        return lexical[:limit]
+    scores = Counter()
+    for ranking in (lexical, semantic):
+        for rank, doc in enumerate(dict.fromkeys(ranking), start=1):
+            scores[doc] += 1 / (10 + rank)
+    return [doc for doc, _ in scores.most_common(limit)]

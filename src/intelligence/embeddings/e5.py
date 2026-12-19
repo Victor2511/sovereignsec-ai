@@ -1,0 +1,46 @@
+"""E5 opcional, solo local. Importar este módulo no carga ONNX ni lee pesos."""
+
+from hashlib import sha256
+from pathlib import Path
+
+SPEC = {
+    "repo": "intfloat/multilingual-e5-small", "folder": "model", "license": "MIT",
+    "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3", "prefix": "query: ",
+    "model.onnx": "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88",
+    "tokenizer.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+}
+
+
+def verified(folder: Path, name: str) -> bytes:
+    data = (folder / name).read_bytes()
+    if sha256(data).hexdigest() != SPEC[name]:
+        raise ValueError("Huella E5 incorrecta.")
+    return data
+
+
+class E5:
+    def __init__(self, folder: Path):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        self.tokenizer = Tokenizer.from_buffer(verified(folder, "tokenizer.json"))
+        self.tokenizer.no_padding()
+        self.tokenizer.enable_truncation(max_length=512)
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        self.session = ort.InferenceSession(verified(folder, "model.onnx"), options,
+                                            providers=["CPUExecutionProvider"])
+
+    def encode(self, text: str, *, passage: bool) -> list[float]:
+        import numpy as np
+
+        tokens = self.tokenizer.encode(("passage: " if passage else "query: ") + text)
+        feed = {"input_ids": np.asarray([tokens.ids], dtype=np.int64),
+                "attention_mask": np.asarray([tokens.attention_mask], dtype=np.int64),
+                "token_type_ids": np.asarray([tokens.type_ids], dtype=np.int64)}
+        hidden = self.session.run(None, feed)[0][0]
+        vector = hidden.mean(axis=0)  # Una entrada sin relleno.
+        norm = np.linalg.norm(vector)
+        if vector.shape != (384,) or not np.isfinite(norm) or not norm:
+            raise ValueError("Vector E5 inválido.")
+        return (vector / norm).tolist()
