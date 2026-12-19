@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- Se incorporó [integración continua y control de calidad](fase-19-automatizacion-calidad.md) con dos instalaciones bloqueadas, compatibilidad de adaptadores y validación de omisiones. Se separaron el OCR compartido y la conversión de respuestas del historial de Blue Team.
+
 - Se añadió [observabilidad avanzada](fase-18-observabilidad-avanzada.md) con trazas por ejecución, consulta por identificador, rotación entre procesos locales y contadores de eventos escritos y descartados.
 
 - Se integraron los [resultados de skills en la CLI y Streamlit](fase-17-resultados-skills.md) con salida opcional de texto y JSON, paneles locales y un visor independiente en GRC.

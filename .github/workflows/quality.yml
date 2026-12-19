@@ -1,0 +1,47 @@
+name: Calidad del MVP
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        install: [base, dl]
+    env:
+      PYTHONUTF8: "1"
+      LLM_PROVIDER: invalid-provider-for-test
+      UV_PYTHON: "3.12.10"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12.10"
+      - name: Instalar uv
+        run: "python -m pip install --only-binary=:all: uv==0.14.0"
+      - name: Verificar bloqueo
+        run: uv lock --check
+      - name: Instalar base
+        if: matrix.install == 'base'
+        run: uv sync --locked --no-build
+      - name: Instalar con extra DL
+        if: matrix.install == 'dl'
+        run: uv sync --locked --no-build --extra dl
+      - name: Verificar dependencias
+        run: uv pip check --python .venv/Scripts/python.exe
+      - name: Analizar código
+        run: uv run --no-sync ruff check src scripts tests
+      - name: Ejecutar pruebas y Streamlit AppTest
+        run: uv run --no-sync python -m pytest -q -ra --tb=short --junitxml=outputs/quality/results.xml
+      - name: Validar omisiones y comprobar la CLI
+        run: uv run --no-sync python -m scripts.verify_delivery outputs/quality/results.xml

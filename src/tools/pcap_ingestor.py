@@ -191,7 +191,7 @@ def _dns_queries(packet, dst_port: int):
             return
         if not dns.qr:
             for question in dns.qd[:16]:
-                if domain := normalize_domain(question.name):
+                if normalize_domain(question.name):
                     yield question.name
 
 

@@ -35,6 +35,8 @@ La [fase 17](docs/fase-17-resultados-skills.md) permite añadir resultados al in
 
 La [fase 18](docs/fase-18-observabilidad-avanzada.md) correlaciona el grafo, los agentes y las skills con una traza local por ejecución. La auditoría sigue desactivada por defecto. Incluye rotación, retención y recuento de descartes. Consulta las últimas trazas con `python -m src.observability.metrics --recent 5` y selecciona una mediante `--trace ID`.
 
+La [fase 19](docs/fase-19-automatizacion-calidad.md) añade instalaciones reproducibles con `uv.lock` y verificaciones de GitHub Actions para Windows. Se comprueban la instalación base y el extra `dl`, las dependencias, Ruff, la suite completa, la CLI y Streamlit. La instalación habitual con pip sigue disponible.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell

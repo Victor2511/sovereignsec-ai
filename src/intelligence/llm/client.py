@@ -7,7 +7,7 @@ import httpx
 from src.privacy.aegisdoc import AegisDoc, Sensitivity
 from src.runtime.profile_manager import RuntimeProfile, load_environment, load_profile
 
-from .provider import AUDIT_LOG, ExternalInferenceBlocked, prepare_request
+from .provider import AUDIT_LOG, ExternalInferenceBlocked as ExternalInferenceBlocked, prepare_request
 from .response_parser import parse_response
 
 

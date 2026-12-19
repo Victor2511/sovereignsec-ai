@@ -1,2 +1,2 @@
-# Inferencia documental opcional en CPU. No se instala desde requirements.txt.
+# NumPy para el clasificador opcional. La instalación base también puede incluirlo indirectamente.
 numpy>=1.26,<3

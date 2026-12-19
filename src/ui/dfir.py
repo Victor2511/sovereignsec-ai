@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from types import SimpleNamespace
 from uuid import uuid4
 
 import streamlit as st
@@ -39,6 +38,7 @@ from src.tools.reverse_exports import MAX_REVERSE_EXPORT_BYTES, REVERSE_TOOLS
 from src.tools.sample_forensics import MAX_YARA_BYTES, analyze_sample
 from src.tools.sample_intelligence import sample_hash_inventory
 from src.memory.session_store import SessionConflict
+from src.services.blue_team.history import hydrate_answer as _hydrate_answer, serialize_answer as _serialize_answer
 from src.services.session_service import SessionService
 from src.ui.design import page_intro, panel_title
 
@@ -47,32 +47,6 @@ _CASE_KEYS = ("dfir_sources", "dfir_disk", "dfir_upload", "dfir_memory_attempts"
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _serialize_answer(answer) -> dict:
-    if isinstance(answer, dict):
-        return {
-            "text": str(answer.get("text", "")),
-            "mode": str(answer.get("mode", "field")),
-            "focus_pid": answer.get("focus_pid"),
-        }
-    return {
-        "text": getattr(answer, "text", str(answer)),
-        "mode": getattr(answer, "mode", "field"),
-        "focus_pid": getattr(answer, "focus_pid", None),
-    }
-
-
-def _hydrate_answer(payload) -> SimpleNamespace:
-    if isinstance(payload, SimpleNamespace):
-        return payload
-    if isinstance(payload, dict):
-        return SimpleNamespace(
-            text=str(payload.get("text", "")),
-            mode=str(payload.get("mode", "field")),
-            focus_pid=payload.get("focus_pid"),
-        )
-    return SimpleNamespace(text=str(payload), mode="field", focus_pid=None)
 
 
 def _new_blue_session(title: str = "Caso forense #1", mode: str = "auto") -> dict:

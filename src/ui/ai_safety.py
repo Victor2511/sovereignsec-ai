@@ -1,11 +1,8 @@
 """Vista de AI Safety y copiloto de Red Teaming en IA con sesiones persistentes y adjuntos en chat."""
 
 from datetime import datetime
-from io import BytesIO
-import os
 from pathlib import Path
 import re
-import shutil
 from typing import Any
 from uuid import uuid4
 
@@ -16,6 +13,7 @@ from src.memory.session_store import SessionRows
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.dependencies import AgentRuntime, create_runtime
 from src.runtime.profile_manager import load_profile
+from src.services import ocr
 from src.services.session_service import (
     SCREENSHOT_STAMP_RE as _SCREENSHOT_STAMP_RE,
     SessionService,
@@ -73,56 +71,11 @@ _PROVIDER_KEY_RE = re.compile(
 )
 
 
-def _configure_tesseract(pytesseract_mod) -> str | None:
-    """Ubica Tesseract en Windows o PATH para extraer texto de capturas de IA."""
-    if pytesseract_mod is None:
-        return None
-    candidates: list[Path] = []
-    env_cmd = os.environ.get("TESSERACT_CMD", "").strip()
-    if env_cmd:
-        candidates.append(Path(env_cmd))
-    which_cmd = shutil.which("tesseract")
-    if which_cmd:
-        candidates.append(Path(which_cmd))
-    candidates.extend(
-        [
-            Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
-            Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
-        ]
-    )
-    for candidate in candidates:
-        if candidate.is_file():
-            pytesseract_mod.pytesseract.tesseract_cmd = str(candidate)
-            return str(candidate)
-    return None
+_configure_tesseract = ocr.configure_tesseract
 
 
 def _extract_image_ocr(raw_bytes: bytes) -> str:
-    """Extrae texto de una captura subida mediante OCR local si está disponible."""
-    try:
-        from PIL import Image, ImageOps
-        import pytesseract
-    except ImportError:
-        return ""
-    if not _configure_tesseract(pytesseract):
-        return ""
-    try:
-        img = Image.open(BytesIO(raw_bytes))
-        gray = ImageOps.grayscale(img)
-    except Exception:
-        return ""
-    for lang in ("spa+eng", "eng", None):
-        try:
-            txt = (
-                pytesseract.image_to_string(gray, lang=lang).strip()
-                if lang
-                else pytesseract.image_to_string(gray).strip()
-            )
-            if txt:
-                return txt
-        except Exception:
-            continue
-    return ""
+    return ocr.ocr_image_bytes(raw_bytes)
 
 
 def _extract_attachment_text(uploaded_file: Any) -> tuple[str, str]:
