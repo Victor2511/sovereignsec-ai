@@ -45,10 +45,11 @@ def test_inventory_matches_default_permissions_and_cli():
         "blue_team": "blue_team.evidence_timeline", "cloud_sec": "cloud_sec.control_mapping",
         "red_team": "red_team.report_validation",
     })
-    optional = {"grc": ["grc.evidence_mapping", "grc.control_gap_semantic"],
+    optional = {"ai_safety": ["ai_safety.risk_dl"],
+                "grc": ["grc.evidence_mapping", "grc.control_gap_semantic"],
                 "report": ["report.semantic_consistency", "report.citation_grounding"]}
     assert data["registered"] == sorted(data["skills"]) == sorted(
-        [*specific.values(), *shared, *optional["grc"], *optional["report"]])
+        [*specific.values(), *shared, *(item for items in optional.values() for item in items)])
     assert len(data["agents"]) == 7
     assert data["grant_count"] == 22
     for name, agent in data["agents"].items():

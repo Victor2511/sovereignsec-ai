@@ -6,6 +6,7 @@ from src.core import SkillContractError
 
 from .aegis.redaction_summary import SummarizeRedactions
 from .ai_safety.risk_classification import ClassifyRisks
+from .ai_safety.risk_dl import ClassifyDL
 from .blue_team.evidence_timeline import EvidenceTimeline
 from .cloud_sec.control_mapping import ControlMapping
 from .grc.evidence_coverage import EvidenceCoverage
@@ -22,7 +23,7 @@ AGENTS = get_args(AgentId)
 # Solo se registran clases locales. El YAML nunca elige qué código importar.
 IMPLEMENTATIONS = (
     WordCount, Summarize, EvidenceCoverage, ValidateReferences, SummarizeRedactions, ClassifyRisks,
-    EvidenceTimeline, ControlMapping, ReportValidation, *SEMANTIC,
+    EvidenceTimeline, ControlMapping, ReportValidation, *SEMANTIC, ClassifyDL,
 )
 
 

@@ -3,7 +3,7 @@
 import re
 
 from src.agents._common import AgentRuntime
-from src.agents._privacy_skills import classify_risks
+from src.agents._privacy_skills import classify_risks, review_ai_text
 from src.observability.tracing import document_agent
 from src.state.security_state import SecurityState
 from src.tools._findings import FindingRule
@@ -122,4 +122,5 @@ def run_ai_safety(state: SecurityState, runtime: AgentRuntime) -> SecurityState:
         sensitivity="confidential" if sensitive else "internal",
     )
     classify_risks(runtime, findings, updated["artifacts"])
+    review_ai_text(runtime, text, updated)
     return updated

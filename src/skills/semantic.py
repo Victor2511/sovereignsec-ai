@@ -1,6 +1,5 @@
 """Revisión orientativa. Los resultados solo contienen posiciones y puntuaciones."""
 
-from functools import lru_cache
 from pathlib import Path
 import re
 from typing import Literal
@@ -8,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.core import BaseSkill
-from src.intelligence.embeddings.e5 import E5
+from src.intelligence.embeddings.e5 import shared_model as _model
 from src.runtime.profile_manager import PROJECT_ROOT, load_environment
 
 _CODE = re.compile(r"\b(?:A(?:\.\d+){2,}|(?:LLM|A)\d{2}(?::\d{4})?|[A-Z]{2}\.[A-Z]{2}-\d{2})\b", re.I)
@@ -39,11 +38,6 @@ class Review(Contract):
     @property
     def total(self):
         return len(self.rows)
-
-
-@lru_cache(maxsize=1)
-def _model(folder):
-    return E5(folder)
 
 
 class BackendUnavailable(Exception):

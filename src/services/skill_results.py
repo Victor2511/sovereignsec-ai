@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from src.services.privacy_summary import redaction_caption, risk_caption
 from src.skills.aegis.redaction_summary import RedactionSummary
 from src.skills.ai_safety.risk_classification import RiskClassification
+from src.skills.ai_safety.risk_dl import SafetyReview
 from src.skills.blue_team.evidence_timeline import Timeline
 from src.skills.catalog import AgentId, build_registry
 from src.skills.cloud_sec.control_mapping import ControlLinks
@@ -21,6 +22,7 @@ from src.state.security_state import ProfileType
 _REGISTRY = build_registry()
 # Adaptación explícita de los nombres históricos de artifacts.
 _KEYS = {
+    ("ai_safety", "ai_safety.risk_dl"): "ai_safety_risk_dl",
     **{(s.ID.split(".")[0], s.ID): s.ID.replace(".", "_") for s in SEMANTIC},
     ("aegis", "aegis.redaction_summary"): "aegis_redaction_summary",
     ("ai_safety", "ai_safety.risk_classification"): "ai_safety_risk_classification",
@@ -33,12 +35,16 @@ _KEYS = {
     **{(agent, "shared.word_count"): f"{agent}_title_word_count" for agent in ("grc", "report")},
 }
 Output = (RedactionSummary | RiskClassification | Timeline | ControlLinks | ValidationSummary
-          | Coverage | ReferenceValidation | Summary | Count | Review)
+          | Coverage | ReferenceValidation | Summary | Count | Review | SafetyReview)
 Status = Literal["ok", "empty", "skipped", "error"]
 LABELS = {"ok": "Disponible", "empty": "Sin datos", "skipped": "Sin resultado", "error": "Resultado inválido"}
 
 
 def _status(value: Output) -> Status:
+    if isinstance(value, SafetyReview):
+        if bool(value.labels) != (value.outcome == "review"):
+            raise ValueError("Etiquetas incompatibles con el resultado.")
+        return {"fallback": "skipped", "empty": "empty"}.get(value.outcome, "ok")
     if isinstance(value, Review) and value.unavailable:
         return "skipped"
     if isinstance(value, Summary):
@@ -107,7 +113,7 @@ def skill_report(artifacts: dict, profile: ProfileType, *, agent: AgentId | None
     for (owner, skill), key in _KEYS.items():
         if agent is not None and owner != agent:
             continue
-        if key not in artifacts and _REGISTRY.resolve(skill).output_type is Review:
+        if key not in artifacts and _REGISTRY.resolve(skill).output_type in (Review, SafetyReview):
             continue
         status, value = "skipped", None
         try:
@@ -135,6 +141,14 @@ def skill_report(artifacts: dict, profile: ProfileType, *, agent: AgentId | None
 
 def describe(row: SkillView) -> str:
     v = row.output
+    if isinstance(v, SafetyReview):
+        names = {"instruction_integrity": "integridad de instrucciones", "control_evasion": "evasión de controles",
+                 "data_integrity": "integridad de datos", "sensitive_disclosure": "exposición de información"}
+        detail = {"fallback": "Modelo no disponible. Se mantienen las reglas.",
+                  "empty": "No hay texto para evaluar.",
+                  "abstain": "El modelo se abstuvo. Esto no garantiza seguridad.",
+                  "review": "Revisar " + ", ".join(names[k] for k in v.labels) + "."}
+        return "Piloto E5 sin calibrar. " + detail[v.outcome] + (" Texto limitado." if v.truncated else "")
     if isinstance(v, Review):
         return caption(v)
     if v is None:
