@@ -20,6 +20,7 @@ def check_bytes(data, record):
 def verify(download=False):
     records = json.loads(MANIFEST.read_text(encoding="utf8"))["files"]
     texts = set()
+    empty = 0
     for record in records:
         path = RAW / record["file"]
         if path.parent != RAW or not record["url"].startswith("https://"):
@@ -48,7 +49,12 @@ def verify(download=False):
                 text = " ".join(row["generated_text"].casefold().split())
                 if not text or text in texts or row["language"] != "Spanish" or not row["pii_spans"]:
                     raise ValueError("Registro duplicado, incompleto o de otro idioma.")
+                spans = json.loads(row["pii_spans"])
+                if not isinstance(spans, list):
+                    raise ValueError("Formato de anotaciones inesperado.")
+                empty += not spans
                 texts.add(text)
+    print(f"Listas de anotaciones vacías: {empty}.")
     print(f"{len(records)} archivos verificados. Documentos sintéticos únicos en español: {len(texts)}.")
 
 

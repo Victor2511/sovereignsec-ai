@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- La [fase 22](fase-22-dataset-documental-v3.md) prepara 2.298 ejemplos de clasificación y 618 extractos normativos por separado. Ejecuta `python -m scripts.build_document_v3` tras verificar las fuentes. El proceso no entrena modelos ni modifica el índice activo.
+
 - La [fase 21](fase-21-fuentes-documentales.md) registra las fuentes del BOE y Gretel AI en un manifiesto. Recupera los originales locales con `python -m scripts.verify_sources --download` y verifica las huellas sin red con `python -m scripts.verify_sources`.
 
 - Se añadió la [evaluación RAG](fase-20-evaluacion-rag.md) con 58 consultas, métricas de recuperación y abstención, y reordenación híbrida opcional sin migrar los vectores del MVP.

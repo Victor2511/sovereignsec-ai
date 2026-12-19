@@ -71,3 +71,37 @@ def encode(rows: list[Example]) -> tuple[np.ndarray, np.ndarray]:
     guard = AegisDoc()
     features = [embed(guard.sanitize(row.text, sensitivity="internal").sanitized_context) for row in rows]
     return np.asarray(features, dtype=np.float32), np.array([LABELS.index(row.label) for row in rows])
+
+
+def load_v3(folder: Path) -> dict[str, list[Example]]:
+    """Valida el corpus local antes de entregarlo al codificador del MVP."""
+    from hashlib import sha256
+
+    manifest = json.loads((folder / "manifest.json").read_bytes())
+    if manifest.get("version") != 3:
+        raise ValueError("Versión de corpus incompatible.")
+    files = manifest["files"]
+    splits, groups = {}, {}
+    texts, identifiers = set(), set()
+    for split in ("train", "validation", "calibration", "test", "regression"):
+        data = (folder / f"{split}.jsonl").read_bytes()
+        if sha256(data).hexdigest() != files[split]["sha256"]:
+            raise ValueError("Huella de partición incorrecta.")
+        rows = []
+        for line in data.splitlines():
+            item = json.loads(line)
+            row = Example(item["id"], item["group"], item["label"], item["text"])
+            key = " ".join(row.text.casefold().split())
+            if not key or key in texts or row.id in identifiers:
+                raise ValueError("Texto vacío o documento repetido.")
+            if not row.group or groups.setdefault(row.group, split) != split:
+                raise ValueError("Grupo compartido entre particiones.")
+            if row.id.startswith("gretel-test-") and split != "test":
+                raise ValueError("Documento reservado fuera de prueba.")
+            texts.add(key)
+            identifiers.add(row.id)
+            rows.append(row)
+        if {r.label for r in rows} != set(LABELS) or len(rows) != files[split]["size"]:
+            raise ValueError("Partición v3 incompleta.")
+        splits[split] = rows
+    return splits

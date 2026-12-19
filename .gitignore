@@ -37,3 +37,6 @@ Thumbs.db
 
 # Originales externos de la fase 21
 data/raw/phase21/
+
+# Corpus derivado local, reproducible desde el manifiesto
+data/datasets/documental_v3/

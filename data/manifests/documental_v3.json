@@ -1,0 +1,100 @@
+{
+  "files": {
+    "calibration": {
+      "groups": 82,
+      "labels": {
+        "contrato": 41,
+        "informe": 23,
+        "politica": 17,
+        "procedimiento": 19
+      },
+      "sha256": "53ce2d24bbe70ca0e309da094591dd7c5a103741bbcff69d212d982d924066b9",
+      "size": 100,
+      "sources": {
+        "gretel": 36,
+        "v2": 64
+      }
+    },
+    "rag_boe": {
+      "articles": {
+        "BOE-A-2015-10565": 133,
+        "BOE-A-2017-12902": 347,
+        "BOE-A-2018-16673": 97,
+        "BOE-A-2022-7191": 41
+      },
+      "sha256": "da6f10721cb319d32a3e92ad70bdfb8f8ec024d55cbf35568fff023fe2c81dca",
+      "size": 618
+    },
+    "regression": {
+      "groups": 128,
+      "labels": {
+        "contrato": 32,
+        "informe": 32,
+        "politica": 32,
+        "procedimiento": 32
+      },
+      "sha256": "72b27d3b04742fe854b22dfbef5044faa3df0b64a0abbebb8297d72e0997ddbd",
+      "size": 128,
+      "sources": {
+        "v1": 48,
+        "v2": 80
+      }
+    },
+    "test": {
+      "groups": 58,
+      "labels": {
+        "contrato": 33,
+        "informe": 16,
+        "politica": 4,
+        "procedimiento": 10
+      },
+      "sha256": "d3a96b99eec7fb837e6330bd2a9eee661a3f006f15f6d37f63b77c5450e6d29d",
+      "size": 63,
+      "sources": {
+        "gretel": 53,
+        "manual": 10
+      }
+    },
+    "train": {
+      "groups": 294,
+      "labels": {
+        "contrato": 570,
+        "informe": 446,
+        "politica": 412,
+        "procedimiento": 353
+      },
+      "sha256": "2c9240aca6378e60975a68071d52fd8b8e5091c53ffc4a8df0501318de068fd1",
+      "size": 1781,
+      "sources": {
+        "gretel": 373,
+        "v1": 768,
+        "v2": 640
+      }
+    },
+    "validation": {
+      "groups": 63,
+      "labels": {
+        "contrato": 77,
+        "informe": 50,
+        "politica": 55,
+        "procedimiento": 44
+      },
+      "sha256": "7fd0ae38df1b63d709dc705e9e75b3544d633ab4f7a3b6d774a95a8449ba1061",
+      "size": 226,
+      "sources": {
+        "gretel": 50,
+        "v1": 80,
+        "v2": 96
+      }
+    }
+  },
+  "gretel": {
+    "accepted_test": 53,
+    "accepted_train": 459,
+    "no_spans": 501,
+    "reserved_group": 95,
+    "unmapped": 3501
+  },
+  "source_manifest": "c5bd6d9964c6496cbeac37f4cdac5a9f33f95eacbedc649aad4758a0ab86d6c7",
+  "version": 3
+}

@@ -41,6 +41,8 @@ La [fase 20](docs/fase-20-evaluacion-rag.md) compara la recuperación original c
 
 La [fase 21](docs/fase-21-fuentes-documentales.md) registra las fuentes del BOE y Gretel AI en un manifiesto. Recupera los originales locales con `python -m scripts.verify_sources --download` y verifica las huellas sin red con `python -m scripts.verify_sources`.
 
+La [fase 22](docs/fase-22-dataset-documental-v3.md) prepara 2.298 ejemplos de clasificación y 618 extractos normativos por separado. Ejecuta `python -m scripts.build_document_v3` tras verificar las fuentes. El proceso no entrena modelos ni modifica el índice activo.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell
