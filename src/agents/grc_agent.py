@@ -26,6 +26,8 @@ def run_grc(state: SecurityState, runtime: AgentRuntime, *, generate_report: boo
 
     clean_existing: list[Finding] = []
     for finding in state["findings"]:
+        if finding["agent"] == "grc" and finding["id"] == _GOVERNANCE_GAP.id:
+            continue  # El resumen propio se vuelve a calcular en cada ejecución.
         identifier = finding["id"]
         if sanitize(identifier) != identifier:
             identifier = f"redacted-{sha256(identifier.encode('utf-8')).hexdigest()}"
@@ -68,9 +70,7 @@ def run_grc(state: SecurityState, runtime: AgentRuntime, *, generate_report: boo
 
     ordered = order_findings(updated["findings"])
     enrich_document(runtime, "grc", ordered, updated["artifacts"])
-    coverage = check_coverage(
-        runtime, [item for item in clean_existing if item["id"] != _GOVERNANCE_GAP.id], updated["artifacts"],
-    )
+    coverage = check_coverage(runtime, clean_existing, updated["artifacts"])
     if generate_report:
         return {
             **updated,

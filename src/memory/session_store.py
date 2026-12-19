@@ -2,9 +2,13 @@
 
 import json
 import os
+from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import RLock
+
+from filelock import FileLock
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 _LOCK = RLock()
@@ -42,10 +46,55 @@ def _validate(payload: dict) -> None:
                     raise SessionStoreError("Lista de resultados inválida.")
 
 
+class SessionConflict(SessionStoreError):
+    """La misma sesión cambió en otra copia."""
+
+
+def _revisions(rows: dict) -> dict[str, bytes]:
+    return {
+        sid: sha256(json.dumps(row, sort_keys=True, allow_nan=False).encode()).digest()
+        for sid, row in rows.items()
+    }
+
+
+class SessionRows(dict):
+    """Versión leída y vista local, sin guardar metadatos en el JSON."""
+
+    def __init__(self, rows: dict, *, original: dict | None = None):
+        super().__init__(rows)
+        self.local = _revisions(rows)
+        self.disk = self.local if original is None else _revisions(original)
+
+
+def _merge(rows: dict, current: dict, base: SessionRows, local: dict[str, bytes]) -> dict:
+    disk = _revisions(current)
+    merged = dict(current)
+    for sid in dict.fromkeys([*base.local, *rows]):
+        if local.get(sid) == base.local.get(sid):
+            continue
+        if disk.get(sid) not in (base.disk.get(sid), local.get(sid)):
+            raise SessionConflict(
+                "Hay un conflicto de sesión. Conserva tus cambios locales y recarga la página antes de reintentar."
+            )
+        if sid in rows:
+            merged[sid] = rows[sid]
+        else:
+            merged.pop(sid, None)
+    return merged
+
+
 class SessionStore:
     def __init__(self, path: Path, *, legacy: Path | None = None):
         self.path = path
         self.legacy = legacy
+        self._last = SessionRows({})
+
+    @contextmanager
+    def _locked(self):
+        with _LOCK:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with FileLock(str(self.path) + ".lock", timeout=10):
+                yield
 
     def _publish(self, data: bytes) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,35 +111,60 @@ class SessionStore:
         finally:
             temp.unlink(missing_ok=True)
 
-    def load(self) -> dict | None:
-        """Copia un legado válido una sola vez. Un destino dañado nunca activa el legado."""
-        with _LOCK:
+    def _read(self) -> dict | None:
+        try:
+            data = self.path.read_bytes()
+            migrate = False
+        except FileNotFoundError:
+            if self.legacy is None:
+                return None
             try:
-                try:
-                    data = self.path.read_bytes()
-                    migrate = False
-                except FileNotFoundError:
-                    if self.legacy is None:
-                        return None
-                    try:
-                        data = self.legacy.read_bytes()
-                    except FileNotFoundError:
-                        return None
-                    migrate = True
-                payload = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_unique_keys)
-                _validate(payload)
-                if migrate:
-                    self._publish(data)
-                return payload
-            except (OSError, ValueError) as exc:
-                raise SessionStoreError(f"No se pudo leer o migrar {self.path.name}.") from exc
+                data = self.legacy.read_bytes()
+            except FileNotFoundError:
+                return None
+            migrate = True
+        payload = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_unique_keys)
+        _validate(payload)
+        if migrate:
+            self._publish(data)
+        return payload
 
-    def save(self, payload: dict) -> None:
-        with _LOCK:
-            _validate(payload)
-            try:
-                data = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
-                self.load()  # No sustituir un historial que no se puede interpretar.
+    def load(self) -> dict | None:
+        """Copia un legado válido una sola vez bajo el mismo bloqueo que save."""
+        try:
+            with self._locked():
+                payload = self._read()
+                self._last = SessionRows(payload["sessions"] if payload else {})
+                if payload is not None:
+                    payload["sessions"] = self._last
+                return payload
+        except (OSError, ValueError) as exc:
+            raise SessionStoreError(f"No se pudo leer o migrar {self.path.name}.") from exc
+
+    def save(self, payload: dict, *, source: dict | None = None, limit: int | None = None) -> None:
+        _validate(payload)
+        rows = payload["sessions"]
+        source = rows if source is None else source
+        try:
+            with self._locked():
+                base = source if isinstance(source, SessionRows) else self._last
+                current = self._read() or {"sessions": {}}
+                local = _revisions(rows)
+                merged = _merge(rows, current["sessions"], base, local)
+                if limit is not None:
+                    ordered = sorted(merged, key=lambda sid: merged[sid].get("updated_at", ""), reverse=True)
+                    merged = {sid: merged[sid] for sid in ordered[:limit]}
+                result = {**current, **payload, "sessions": merged}
+                if "active_id" in result and result["active_id"] not in merged:
+                    raise SessionConflict("Hay un conflicto de sesión. Recarga para seleccionar una sesión vigente.")
+                data = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
                 self._publish(data)
-            except (OSError, TypeError, ValueError) as exc:
-                raise SessionStoreError(f"No se pudo guardar {self.path.name}.") from exc
+                # No aceptar como vistas las ediciones remotas que aún no conoce la interfaz.
+                base.disk = {
+                    sid: base.disk[sid] if base.local.get(sid) == rev else rev
+                    for sid, rev in local.items()
+                }
+                base.local = local
+                self._last = base
+        except (OSError, TypeError, ValueError) as exc:
+            raise SessionStoreError(f"No se pudo guardar {self.path.name}.") from exc

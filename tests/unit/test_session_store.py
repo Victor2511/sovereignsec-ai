@@ -66,3 +66,42 @@ def test_second_load_uses_new_file_even_after_legacy_changes(store):
     store.save({"sessions": {"new": {}}})
     store.legacy.write_bytes(b"invalid")
     assert store.load() == {"sessions": {"new": {}}}
+
+
+def test_independent_snapshots_and_conflicting_delete(store):
+    store.save({"sessions": {"base": {}}})
+    a, b = store.load(), store.load()
+    a["sessions"]["a"] = {}
+    b["sessions"]["b"] = {}
+    store.save(a)
+    store.save(b)
+    assert set(store.load()["sessions"]) == {"base", "a", "b"}
+    a["sessions"]["base"]["title"] = "Nuevo"
+    store.save(a)
+    del b["sessions"]["base"]
+    with pytest.raises(SessionStoreError, match="conflicto"):
+        store.save(b)
+    assert store.load()["sessions"]["base"]["title"] == "Nuevo"
+
+
+def _writer(path, barrier, sid):
+    store = SessionStore(path)
+    data = store.load()
+    data["sessions"][sid] = {}
+    barrier.wait(timeout=20)
+    store.save(data)
+
+
+def test_processes_merge_after_reading_same_snapshot(store):
+    import multiprocessing
+
+    store.save({"sessions": {}})
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    writers = [context.Process(target=_writer, args=(store.path, barrier, sid)) for sid in "ab"]
+    for process in writers:
+        process.start()
+    for process in writers:
+        process.join(timeout=35)
+        assert process.exitcode == 0
+    assert set(store.load()["sessions"]) == {"a", "b"}

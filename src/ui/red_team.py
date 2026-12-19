@@ -27,6 +27,7 @@ from src.red_team.scope import ScopePolicy
 from src.red_team.tools import FORMATS
 from src.runtime.llm_client import LLMClient
 from src.runtime.profile_manager import load_environment, load_profile
+from src.memory.session_store import SessionConflict
 from src.services.session_service import SessionService
 from src.ui.design import page_intro, panel_title
 
@@ -64,7 +65,11 @@ def _new_session_record(
 
 
 def _write_sessions_file(sessions: dict[str, dict]) -> None:
-    SessionService("red_team").save_recent(sessions)
+    # Los callbacks de Streamlit corren antes del manejador de errores de app.py.
+    try:
+        SessionService("red_team").save_recent(sessions)
+    except SessionConflict as exc:
+        st.warning(f"No se guardaron los cambios. {exc}")
 
 
 def _load_or_init_disk_sessions() -> dict[str, dict]:
@@ -119,7 +124,8 @@ def _delete_active_chat() -> None:
     sessions, active_id = _ensure_sessions_state()
     if len(sessions) <= 1:
         fresh = _new_session_record("Sesión inicial Red Team")
-        st.session_state["red_sessions"] = {fresh["id"]: fresh}
+        sessions.clear()
+        sessions[fresh["id"]] = fresh
         st.session_state["red_active_session_id"] = fresh["id"]
         st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
         _sync_session_to_ui(fresh)

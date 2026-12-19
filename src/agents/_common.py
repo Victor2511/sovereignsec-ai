@@ -11,7 +11,7 @@ from src.intelligence.rag import build_prompt, clip_utf8, merge_controls, retrie
 from src.privacy.aegisdoc import AegisDoc, Sensitivity
 from src.runtime.profile_manager import RuntimeProfile
 from src.skills import SkillExecutor, load_executor
-from src.state.security_state import Finding, SecurityState
+from src.state.security_state import Finding, SecurityState, merge_findings
 
 if TYPE_CHECKING:
     from src.intelligence.llm import LLMClient
@@ -54,7 +54,6 @@ class AgentRuntime:
             self.store, query, aegisdoc=self.aegisdoc, top_k=self.profile.rag_top_k, sensitivity=sensitivity,
         )
         previous = [sanitize(control) for control in state["retrieved_controls"]]
-        by_id = {finding["id"]: finding for finding in [*state["findings"], *findings]}
         updated: SecurityState = {
             **state,
             "target_scope": scope_result.sanitized_context,
@@ -70,7 +69,7 @@ class AgentRuntime:
             "retrieved_controls": merge_controls(
                 previous, controls, summarize_all=summarize_all, top_k=self.profile.rag_top_k,
             ),
-            "findings": list(by_id.values()),
+            "findings": merge_findings(state["findings"], findings),
             "artifacts": dict(state["artifacts"]),
             "errors": list(state["errors"]),
         }

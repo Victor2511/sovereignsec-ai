@@ -29,6 +29,8 @@ El [clasificador documental opcional](docs/fase-7-deep-learning.md) está desact
 
 La [fase 15](docs/fase-15-calibracion-documental.md) amplía el corpus sintético, compara las dos versiones sobre los mismos documentos y calibra las puntuaciones con una partición independiente. Ejecuta `python -m scripts.train_document_v2` con las dependencias opcionales instaladas para reproducir el experimento. El modelo queda en evaluación.
 
+La [fase 16](docs/fase-16-integridad.md) combina cambios independientes de sesiones locales, avisa de conflictos de edición y conserva los hallazgos con identificadores repetidos. Cada rama paralela puede retirar sus propios artefactos. La persistencia usa `filelock`, incluido en las dependencias del proyecto.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell

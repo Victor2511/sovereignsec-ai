@@ -38,6 +38,7 @@ from src.tools.pcap_ingestor import ForensicInputError, MAX_EVIDENCE_BYTES
 from src.tools.reverse_exports import MAX_REVERSE_EXPORT_BYTES, REVERSE_TOOLS
 from src.tools.sample_forensics import MAX_YARA_BYTES, analyze_sample
 from src.tools.sample_intelligence import sample_hash_inventory
+from src.memory.session_store import SessionConflict
 from src.services.session_service import SessionService
 from src.ui.design import page_intro, panel_title
 
@@ -88,7 +89,11 @@ def _new_blue_session(title: str = "Caso forense #1", mode: str = "auto") -> dic
 
 
 def _write_blue_sessions(sessions: dict[str, dict]) -> None:
-    SessionService("blue_team").save_recent(sessions)
+    # Los callbacks de Streamlit corren antes del manejador de errores de app.py.
+    try:
+        SessionService("blue_team").save_recent(sessions)
+    except SessionConflict as exc:
+        st.warning(f"No se guardaron los cambios. {exc}")
 
 
 def _load_or_init_blue_sessions() -> dict[str, dict]:
@@ -180,7 +185,8 @@ def _delete_active_blue_chat() -> None:
     sessions, active_id = _ensure_blue_sessions_state()
     if len(sessions) <= 1:
         fresh = _new_blue_session("Caso forense inicial")
-        st.session_state["dfir_sessions"] = {fresh["id"]: fresh}
+        sessions.clear()
+        sessions[fresh["id"]] = fresh
         _switch_blue_chat(fresh["id"], discard=True)
         _write_blue_sessions(st.session_state["dfir_sessions"])
         return

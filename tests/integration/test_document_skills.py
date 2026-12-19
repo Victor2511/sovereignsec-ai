@@ -176,13 +176,13 @@ def test_grc_coverage_excludes_generated_and_retrieved_controls(profile):
 
 
 @pytest.mark.parametrize("profile", ["lite", "full"])
-def test_report_checks_input_before_deduplication(profile):
+def test_report_validates_and_preserves_colliding_rows(profile):
     state = _initial_state("Actas", profile)
     first, second = finding("Acta"), finding("Revisión")
     first.update(frameworks=["C1", "c1"])
     state["findings"] = [first, second]
     result = run_report(state, runtime_for(profile))
-    assert len(result["findings"]) == 1
+    assert result["findings"] == [first, second]
     data = json.loads(result["artifacts"]["report_reference_validation"])
     assert data == {
         "total": 2, "missing_ids": [], "duplicate_ids": [2],
@@ -200,3 +200,21 @@ def test_coverage_sanitizes_and_escapes_control_labels():
     assert "empleado@example.test" not in artifacts["grc_evidence_coverage"]
     assert "Sin evidencia registrada: &lt;b&gt;" in artifacts["final_report_md"]
     assert "<b>" not in artifacts["final_report_md"]
+
+
+@pytest.mark.parametrize("profile", ["lite", "full"])
+def test_grc_report_preserve_collisions(profile):
+    runtime = runtime_for(profile)
+    state = _initial_state("Actas", profile)
+    state["findings"] = [
+        dict(finding("Primera"), frameworks=["C1"]),
+        dict(finding("Segunda"), frameworks=["C2"], evidence_sanitized=""),
+    ]
+    result = run_report(run_grc(state, runtime, generate_report=False), runtime)
+    artifacts = result["artifacts"]
+    assert json.loads(artifacts["grc_evidence_coverage"]) == {
+        "total": 2, "covered": 1, "missing": ["C2"], "unmapped": [],
+    }
+    assert json.loads(artifacts["report_reference_validation"])["duplicate_ids"] == [2]
+    assert result["findings"][:2] == state["findings"]
+    assert all(title in artifacts["final_report_md"] for title in ("Primera", "Segunda"))

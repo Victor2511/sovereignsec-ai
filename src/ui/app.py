@@ -17,7 +17,7 @@ if not __package__:
         sys.path.insert(0, project_root)
 
 from src.agents.aegis_agent import run_aegis_agent
-from src.memory.session_store import SessionStoreError
+from src.memory.session_store import SessionConflict, SessionStoreError
 from src.runtime.dependencies import create_runtime
 from src.runtime.profile_manager import load_profile
 from src.state.security_state import ProfileType, SecurityState
@@ -463,6 +463,8 @@ def main() -> None:
         with tab:
             try:
                 view(*args)
+            except SessionConflict as exc:
+                st.warning(str(exc))
             except SessionStoreError as exc:
                 st.error(f"{exc} Revisa el archivo de sesiones de esta pestaña antes de continuar.")
 

@@ -7,11 +7,12 @@ from uuid import uuid4
 import streamlit as st
 
 from src.agents.grc_agent import run_grc
+from src.memory.session_store import SessionRows
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.dependencies import AgentRuntime, create_runtime
 from src.runtime.profile_manager import load_profile
 from src.services.session_service import SessionService, serialize_state as _serialize_state
-from src.state.security_state import Finding, ProfileType, SecurityState
+from src.state.security_state import Finding, ProfileType, SecurityState, merge_findings
 from src.ui.design import page_intro, panel_title
 
 
@@ -23,16 +24,11 @@ def _build_runtime(profile_name: ProfileType) -> AgentRuntime:
 def _collect_findings_from_session() -> list[Finding]:
     """Reúne hallazgos disponibles en sesión desde otras pestañas o ejecuciones previas."""
     collected: list[Finding] = []
-    seen_ids: set[str] = set()
 
     for key in ("ai_safety_last_result", "workflow_last_state", "grc_last_state"):
         st_obj = st.session_state.get(key)
         if isinstance(st_obj, dict):
-            for f in st_obj.get("findings", []):
-                fid = f.get("id", "")
-                if fid and fid not in seen_ids:
-                    seen_ids.add(fid)
-                    collected.append(f)
+            collected = merge_findings(collected, st_obj.get("findings", []))
     return collected
 
 
@@ -44,14 +40,15 @@ def _ensure_sessions(aegis: AegisDoc, profile_name: ProfileType) -> tuple[dict[s
             st.session_state["grc_sessions"], st.session_state["grc_active_session"] = loaded
         else:
             first_id = uuid4().hex[:8]
-            st.session_state["grc_sessions"] = {
+            st.session_state["grc_sessions"] = SessionRows({})
+            st.session_state["grc_sessions"].update({
                 first_id: {
                     "title": f"GRC {datetime.now().strftime('%H:%M')}",
                     "scope": "Evaluación integral SovereignSec AI",
                     "messages": [],
                     "last_result": None,
                 }
-            }
+            })
             st.session_state["grc_active_session"] = first_id
             SessionService("grc").save_conversations(
                 st.session_state["grc_sessions"],

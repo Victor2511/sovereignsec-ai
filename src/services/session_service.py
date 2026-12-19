@@ -6,7 +6,7 @@ import re
 from typing import Any, Literal
 
 from src.memory import session_store
-from src.memory.session_store import SessionStore, SessionStoreError
+from src.memory.session_store import SessionRows, SessionStore, SessionStoreError
 from src.privacy.aegisdoc import AegisDoc
 from src.state.security_state import ProfileType, SecurityState
 
@@ -73,15 +73,15 @@ class SessionService:
         self.store = SessionStore(root / "sessions" / name, legacy=root / name)
 
     def save_recent(self, sessions: Sessions) -> None:
-        ordered = sorted(sessions.items(), key=lambda item: item[1].get("updated_at", ""), reverse=True)
-        self.store.save({"version": 1, "sessions": dict(ordered[:30])})
+        self.store.save({"version": 1, "sessions": sessions}, limit=30)
 
     def load_recent(self, initial: Callable[[], dict]) -> Sessions:
         payload = self.store.load()
         if payload and payload["sessions"]:
             return payload["sessions"]
         record = initial()
-        sessions = {record["id"]: record}
+        sessions = SessionRows({})
+        sessions[record["id"]] = record
         self.save_recent(sessions)
         return sessions
 
@@ -126,10 +126,11 @@ class SessionService:
             sid: self._conversation(sid, item, aegis, profile) for sid, item in payload["sessions"].items()
         }
         active = str(payload.get("active_id") or "")
-        return sessions, active if active in sessions else next(iter(sessions))
+        rows = SessionRows(sessions, original=payload["sessions"])
+        return rows, active if active in rows else next(iter(rows))
 
     def save_conversations(self, sessions: Sessions, active_id: str, aegis: AegisDoc) -> None:
         if active_id not in sessions:
             raise SessionStoreError("No existe la sesión activa.")
         safe = {sid: self._conversation(sid, item, aegis, None) for sid, item in sessions.items()}
-        self.store.save({"active_id": active_id, "sessions": safe})
+        self.store.save({"active_id": active_id, "sessions": safe}, source=sessions)

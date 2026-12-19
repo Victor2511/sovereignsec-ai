@@ -29,3 +29,5 @@ La [fase 13](fase-13-privacidad-ia.md) conecta Aegis y AI Safety con el ejecutor
 La [fase 14](fase-14-skills-documentales.md) incorpora `src/agents/_domain_documents.py`. Blue Team aporta fechas, Cloud Sec aporta códigos locales y Red Team aporta indicadores de presencia de campos. Cada agente conserva su propio resultado JSON. LangGraph combina los artefactos de las ramas sin modificar el contrato del estado.
 
 La [fase 15](fase-15-calibracion-documental.md) separa la selección de pesos, la calibración de confianza y la evaluación final. La temperatura queda integrada en la última capa de `document_mlp_v1`. Se conserva el formato NPZ de la fase 7 y se valida la exportación con el clasificador del MVP en una carpeta aislada.
+
+La [fase 16](fase-16-integridad.md) combina cambios independientes de sesiones locales, avisa de conflictos de edición y conserva los hallazgos con identificadores repetidos. Cada rama paralela puede retirar sus propios artefactos. La persistencia usa `filelock`, incluido en las dependencias del proyecto.

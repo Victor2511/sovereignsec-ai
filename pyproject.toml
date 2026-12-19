@@ -15,6 +15,7 @@ dependencies = [
     "pefile==2024.8.26",
     "pyzipper>=0.4,<1",
     "yara-python>=4.5,<5",
+    "filelock>=3.13,<5",
     "pydantic>=2.7.0",
     "pyyaml>=6.0.1",
     "python-hcl2>=8.2,<9",

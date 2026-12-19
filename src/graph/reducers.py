@@ -3,7 +3,7 @@
 from typing import NotRequired, cast
 
 from src.intelligence.rag import interleave_controls
-from src.state.security_state import SecurityState
+from src.state.security_state import SecurityState, merge_findings
 
 
 class _ParallelState(SecurityState):
@@ -16,7 +16,7 @@ class _ParallelState(SecurityState):
 def join_nodes(names: list[str], top_k: int):
     def merge(state: _ParallelState) -> dict:
         original_artifacts = state["artifacts"]
-        findings = {finding["id"]: finding for finding in state["findings"]}
+        findings = list(state["findings"])
         artifacts = dict(original_artifacts)
         errors = list(state["errors"])
         redactions = list(state["redaction_log"])
@@ -25,16 +25,22 @@ def join_nodes(names: list[str], top_k: int):
         results = cast(dict[str, SecurityState], state)
         for name in names:
             result = results[f"{name}_result"]
-            findings.update((finding["id"], finding) for finding in result["findings"])
-            artifacts.update(
-                (key, value) for key, value in result["artifacts"].items() if original_artifacts.get(key) != value
-            )
+            findings = merge_findings(findings, result["findings"])
+            # Una rama solo puede retirar salidas de su propio espacio de nombres.
+            for key in original_artifacts.keys() - result["artifacts"].keys():
+                if key.startswith(f"{name}_"):
+                    artifacts.pop(key, None)
+            for key, value in result["artifacts"].items():
+                if value == original_artifacts.get(key):
+                    continue
+                if not any(key.startswith(f"{other}_") for other in names if other != name):
+                    artifacts[key] = value
             errors.extend(result["errors"])
             redactions.extend(result["redaction_log"])
             controls.append(result["retrieved_controls"])
             sensitive |= result["contains_sensitive_data"]
         return {
-            "findings": list(findings.values()),
+            "findings": findings,
             "artifacts": artifacts,
             "errors": list(dict.fromkeys(errors)),
             "redaction_log": list(dict.fromkeys(redactions)),

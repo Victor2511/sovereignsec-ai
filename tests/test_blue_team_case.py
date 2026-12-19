@@ -920,6 +920,9 @@ def test_streamlit_network_follows_chat_and_history_alone_has_no_packets(blue_se
     assert "No hay una captura de red activa" in restored.session_state["dfir_history"][-1][1].text
     app.button(key="dfir_del_chat").click().run()
     assert not app.exception and "dfir_sources" not in app.session_state
+    assert any("conflicto de sesión" in w.value for w in app.warning)
+    reopened = AppTest.from_string(script, default_timeout=15).run()
+    assert reopened.session_state["dfir_sessions"][first] == restored.session_state["dfir_sessions"][first]
 
 
 @pytest.mark.parametrize("sources", [("network",), ("sample",), ("memory",), ("network", "sample", "memory")])

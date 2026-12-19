@@ -64,3 +64,30 @@ def test_parallel_merge_preserves_input_and_declared_order():
         "redaction_log": ["entry"], "retrieved_controls": ["A", "B", "C"],
         "contains_sensitive_data": True,
     }
+
+
+@pytest.mark.parametrize("names", [["blue_team", "ai_safety"], ["ai_safety", "blue_team"]])
+def test_parallel_owned_deletion_and_collisions(names):
+    state = workflow._initial_state("Documento", "full")
+    state["artifacts"] = {"ai_safety_risk_classification": "previo", "blue_team_analysis": "base", "shared": "keep"}
+    state["findings"] = [{"agent": "grc", "id": "a"}]
+    for name in names:
+        state[name + "_result"] = dict(
+            state, findings=[*state["findings"], {"agent": name, "id": "a"}],
+            artifacts={} if name == "ai_safety" else dict(
+                state["artifacts"], ai_safety_risk_classification="ajeno",
+            ),
+        )
+    merged = join_nodes(names, 3)(state)
+    assert merged["artifacts"] == {"blue_team_analysis": "base", "shared": "keep"}
+    assert [row["agent"] for row in merged["findings"]] == ["grc", *names]
+
+
+def test_grc_view_keeps_distinct_rows_but_skips_inherited_copies(monkeypatch):
+    first = {"id": "A", "agent": "grc", "title": "Uno"}
+    second = dict(first, title="Dos")
+    monkeypatch.setattr(grc.st, "session_state", {
+        "workflow_last_state": {"findings": [first, second]},
+        "grc_last_state": {"findings": [first.copy(), second.copy()]},
+    })
+    assert grc._collect_findings_from_session() == [first, second]

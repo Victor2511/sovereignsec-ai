@@ -12,6 +12,7 @@ from uuid import uuid4
 import streamlit as st
 
 from src.agents.ai_safety_agent import run_ai_safety
+from src.memory.session_store import SessionRows
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.dependencies import AgentRuntime, create_runtime
 from src.runtime.profile_manager import load_profile
@@ -331,14 +332,15 @@ def _ensure_sessions(aegis: AegisDoc) -> tuple[dict[str, dict[str, Any]], str]:
             st.session_state["ai_safety_sessions"], st.session_state["ai_safety_active_session"] = loaded
         else:
             first_id = uuid4().hex[:8]
-            st.session_state["ai_safety_sessions"] = {
+            st.session_state["ai_safety_sessions"] = SessionRows({})
+            st.session_state["ai_safety_sessions"].update({
                 first_id: {
                     "title": f"Sesión {datetime.now().strftime('%H:%M')}",
                     "scope": "Laboratorio AI-RTA / Prompt Injection Lab",
                     "messages": [],
                     "last_result": None,
                 }
-            }
+            })
             st.session_state["ai_safety_active_session"] = first_id
             SessionService("ai_safety").save_conversations(
                 st.session_state["ai_safety_sessions"],

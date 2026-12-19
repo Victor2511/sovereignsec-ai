@@ -34,3 +34,11 @@ class SecurityState(PrivacyContext):
     findings: list[Finding]
     artifacts: dict[str, str]
     errors: list[str]
+
+
+def merge_findings(previous: list[Finding], incoming: list[Finding]) -> list[Finding]:
+    """Ignora copias heredadas, conservando colisiones y repeticiones de un mismo lote."""
+    by_id: dict[str, list[Finding]] = {}
+    for row in previous:
+        by_id.setdefault(row["id"], []).append(row)
+    return [*previous, *(row for row in incoming if row not in by_id.get(row["id"], []))]
