@@ -37,6 +37,8 @@ La [fase 18](docs/fase-18-observabilidad-avanzada.md) correlaciona el grafo, los
 
 La [fase 19](docs/fase-19-automatizacion-calidad.md) añade instalaciones reproducibles con `uv.lock` y verificaciones de GitHub Actions para Windows. Se comprueban la instalación base y el extra `dl`, las dependencias, Ruff, la suite completa, la CLI y Streamlit. La instalación habitual con pip sigue disponible.
 
+La [fase 20](docs/fase-20-evaluacion-rag.md) compara la recuperación original con la reordenación léxica opcional `RAG_MODE=hybrid`. Se mantiene `legacy` por defecto para preservar la cobertura en consultas difíciles. Ambos modos comparten el índice actual. Ejecuta `python -m scripts.evaluate_rag` para comparar ambos perfiles en colecciones temporales.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell

@@ -14,9 +14,14 @@ def retrieve_controls(
     store: ControlStore, query: str, *, aegisdoc: AegisDoc, top_k: int, sensitivity: Sensitivity = "internal",
 ) -> list[str]:
     """Obtiene las referencias locales para una consulta del agente."""
+    # Mantener los almacenes del MVP que solo implementan query_controls.
+    if hasattr(type(store), "query_context_controls"):
+        results = store.query_context_controls(query)
+    else:
+        results = store.query_controls(query)
     return [
         aegisdoc.sanitize(control, sensitivity=sensitivity).sanitized_context
-        for control in store.query_controls(query)[:top_k]
+        for control in results[:top_k]
     ]
 
 

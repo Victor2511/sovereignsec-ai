@@ -9,10 +9,14 @@ VECTOR_SIZE = 1024
 _TOKEN = re.compile(r"[^\W_]+(?:[.-][^\W_]+)*")
 
 
+def tokens(text: str) -> list[str]:
+    normalized = unicodedata.normalize("NFKD", text.casefold())
+    return _TOKEN.findall("".join(char for char in normalized if not unicodedata.combining(char)))
+
+
 def embed(text: str) -> list[float]:
     # El hash de términos y pares de términos es estable entre procesos y no descarga modelos.
-    normalized = unicodedata.normalize("NFKD", text.casefold())
-    words = _TOKEN.findall("".join(char for char in normalized if not unicodedata.combining(char)))
+    words = tokens(text)
     vector = [0.0] * VECTOR_SIZE
     phrases = (f"{left} {right}" for left, right in pairwise(words))
     for token in chain(words, phrases):

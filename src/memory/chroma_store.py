@@ -8,6 +8,7 @@ import chromadb
 from chromadb.config import Settings
 
 from src.intelligence.embeddings import embed as _embed
+from src.intelligence.rag.ranking import rank_controls
 from src.privacy.aegisdoc import AegisDoc, Sensitivity
 from src.runtime.profile_manager import PROJECT_ROOT, RuntimeProfile, load_environment, load_profile
 from src.state.security_state import Finding
@@ -59,8 +60,12 @@ class ChromaStore:
         persist_dir: str | Path | None = None,
         *,
         profile: RuntimeProfile | None = None,
+        rag_mode: Literal["legacy", "hybrid"] | None = None,
     ) -> None:
         settings = load_environment()
+        self._rag_mode = settings.get("RAG_MODE", "legacy") if rag_mode is None else rag_mode
+        if self._rag_mode not in ("legacy", "hybrid"):
+            raise ValueError("RAG_MODE debe ser legacy o hybrid.")
         if persist_dir is None:
             configured_path = settings.get("CHROMA_PERSIST_DIR", "data/chroma_db").strip()
             if not configured_path:
@@ -108,13 +113,28 @@ class ChromaStore:
 
     def query_controls(self, text: str) -> list[str]:
         """Devuelve hasta rag_top_k controles aptos para SecurityState.retrieved_controls."""
-        return self.query_documents("semantic_grc", text, limit=self._profile.rag_top_k)
+        return self._controls(text, relevant_only=False)
+
+    def query_context_controls(self, text: str) -> list[str]:
+        """Evita completar el contexto de inferencia con candidatos sin respaldo."""
+        return self._controls(text, relevant_only=True)
+
+    def _controls(self, text: str, *, relevant_only: bool) -> list[str]:
+        limit = self._profile.rag_top_k
+        if self._rag_mode == "legacy":
+            return self.query_documents("semantic_grc", text, limit=limit)
+        query = self._aegisdoc.sanitize(text).sanitized_context
+        candidates = self._search("semantic_grc", query, max(32, limit))
+        return rank_controls(query, candidates, limit, relevant_only=relevant_only)
 
     def query_documents(self, collection: CollectionName, text: str, *, limit: int = 3) -> list[str]:
-        source = self._collections[collection]
         if limit < 1:
             raise ValueError("El límite de resultados debe ser positivo.")
         query = self._aegisdoc.sanitize(text).sanitized_context
+        return self._search(collection, query, limit)
+
+    def _search(self, collection: CollectionName, query: str, limit: int) -> list[str]:
+        source = self._collections[collection]
         if not query.strip():
             return []
         count = source.count()
