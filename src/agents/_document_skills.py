@@ -1,6 +1,7 @@
 """Integración de capacidades documentales sin enviar el estado a las skills."""
 
 from typing import Literal
+import re
 
 from src.core import SkillContext, SkillRequest
 from src.skills.grc.evidence_coverage import Coverage, EvidenceCoverage, EvidenceLink, EvidenceLinks
@@ -9,9 +10,62 @@ from src.skills.report.validate_references import (
 )
 from src.skills.shared.summarize import OrderedTitles, Summarize
 from src.skills.shared.word_count import Document, WordCount
+from src.skills.semantic import Comparison, Consistency, ControlGap, EvidenceMapping, Grounding, caption
 from src.state.security_state import Finding
 
 from ._common import AgentRuntime
+
+
+def semantic_review(runtime, agent, ordered, state):
+    artifacts = state["artifacts"]
+    profile = runtime.profile.name
+    executor = runtime.document_skills
+    allowed = executor.allowed(agent, profile)
+    tasks = ((EvidenceMapping, ControlGap) if agent == "grc" else (Consistency, Grounding))
+    for task in tasks:
+        artifacts.pop(task.ID.replace(".", "_"), None)
+    if not any(task.ID in allowed for task in tasks):
+        return
+    controls = tuple(state["retrieved_controls"])
+    if agent == "grc":
+        # El recuento generado por GRC no constituye evidencia independiente.
+        subjects = tuple("" if item["agent"] == "grc" and item["id"] == "grc-risk-governance-baseline"
+                         else item["evidence_sanitized"] for item in ordered)
+    else:
+        summary = artifacts.get("report_analysis", "")
+        subjects = tuple(s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", summary) if s.strip())
+    for task in tasks:
+        if task.ID not in allowed:
+            continue
+        sources = controls
+        if task is Consistency:
+            sources = tuple(" ".join((f["title"], f["description"], f["evidence_sanitized"])) for f in ordered)
+        context = SkillContext(agent_id=agent, profile=profile, skill_id=task.ID)
+        request = SkillRequest[Comparison](context=context, payload=Comparison(subjects=subjects, sources=sources))
+        result = executor.execute(request, agent_id=agent, profile=profile).output
+        artifacts[task.ID.replace(".", "_")] = result.model_dump_json()
+        if result.unavailable:
+            state["errors"].append(f"{task.ID} omitida por indisponibilidad de E5.")
+
+
+def append_review(markdown, artifacts, runtime, *, include_report=False):
+    from src.skills.semantic import Review
+
+    lines = []
+    for task, label in ((EvidenceMapping, "Evidencia → control"), (ControlGap, "Control → evidencia"),
+                        (Consistency, "Frase → hallazgo"), (Grounding, "Frase con cita → control")):
+        owner = task.ID.split(".")[0]
+        if owner == "report" and not include_report:
+            continue
+        raw = artifacts.get(task.ID.replace(".", "_"))
+        if raw and task.ID in runtime.document_skills.allowed(owner, runtime.profile.name):
+            try:
+                lines.append(f"- {label}. {caption(Review.model_validate_json(raw))}")
+            except ValueError:
+                continue
+    if not lines:
+        return markdown
+    return markdown + "\n## Revisión semántica\n\n" + "\n".join(lines) + "\n"
 
 
 def enrich_document(

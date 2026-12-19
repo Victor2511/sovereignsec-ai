@@ -1,0 +1,227 @@
+[
+  {
+    "system": "Windows",
+    "python": "3.12.10",
+    "results": {
+      "grc.evidence_mapping": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.90728,
+            "reason": "candidate"
+          }
+        ],
+        "unavailable": false
+      },
+      "grc.control_gap_semantic": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.90627,
+            "reason": "candidate"
+          },
+          {
+            "position": 2,
+            "source": 1,
+            "score": 0.83808,
+            "reason": "weak"
+          }
+        ],
+        "unavailable": false
+      },
+      "report.semantic_consistency": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.93246,
+            "reason": "candidate"
+          },
+          {
+            "position": 2,
+            "source": 1,
+            "score": 0.89634,
+            "reason": "polarity"
+          },
+          {
+            "position": 3,
+            "source": 1,
+            "score": 0.80664,
+            "reason": "weak"
+          }
+        ],
+        "unavailable": false
+      },
+      "report.citation_grounding": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.90728,
+            "reason": "candidate"
+          },
+          {
+            "position": 3,
+            "source": null,
+            "score": null,
+            "reason": "unknown_code"
+          }
+        ],
+        "unavailable": false
+      }
+    },
+    "tokenizers": "0.23.3"
+  },
+  {
+    "system": "Linux",
+    "python": "3.14.7",
+    "results": {
+      "grc.evidence_mapping": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.90728,
+            "reason": "candidate"
+          }
+        ],
+        "unavailable": false
+      },
+      "grc.control_gap_semantic": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.90627,
+            "reason": "candidate"
+          },
+          {
+            "position": 2,
+            "source": 1,
+            "score": 0.83808,
+            "reason": "weak"
+          }
+        ],
+        "unavailable": false
+      },
+      "report.semantic_consistency": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.93246,
+            "reason": "candidate"
+          },
+          {
+            "position": 2,
+            "source": 1,
+            "score": 0.89634,
+            "reason": "polarity"
+          },
+          {
+            "position": 3,
+            "source": 1,
+            "score": 0.80664,
+            "reason": "weak"
+          }
+        ],
+        "unavailable": false
+      },
+      "report.citation_grounding": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.90728,
+            "reason": "candidate"
+          },
+          {
+            "position": 3,
+            "source": null,
+            "score": null,
+            "reason": "unknown_code"
+          }
+        ],
+        "unavailable": false
+      }
+    },
+    "tokenizers": "0.23.3"
+  },
+  {
+    "system": "Linux",
+    "python": "3.14.7",
+    "results": {
+      "grc.evidence_mapping": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.90728,
+            "reason": "candidate"
+          }
+        ],
+        "unavailable": false
+      },
+      "grc.control_gap_semantic": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.90627,
+            "reason": "candidate"
+          },
+          {
+            "position": 2,
+            "source": 1,
+            "score": 0.83808,
+            "reason": "weak"
+          }
+        ],
+        "unavailable": false
+      },
+      "report.semantic_consistency": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.93246,
+            "reason": "candidate"
+          },
+          {
+            "position": 2,
+            "source": 1,
+            "score": 0.89634,
+            "reason": "polarity"
+          },
+          {
+            "position": 3,
+            "source": 1,
+            "score": 0.80664,
+            "reason": "weak"
+          }
+        ],
+        "unavailable": false
+      },
+      "report.citation_grounding": {
+        "rows": [
+          {
+            "position": 1,
+            "source": 1,
+            "score": 0.90728,
+            "reason": "candidate"
+          },
+          {
+            "position": 3,
+            "source": null,
+            "score": null,
+            "reason": "unknown_code"
+          }
+        ],
+        "unavailable": false
+      }
+    },
+    "tokenizers": "1.0.0"
+  }
+]

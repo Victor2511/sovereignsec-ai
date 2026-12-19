@@ -3,7 +3,7 @@
 from hashlib import sha256
 
 from src.agents._common import AgentRuntime
-from src.agents._document_skills import check_references, enrich_document
+from src.agents._document_skills import append_review, check_references, enrich_document, semantic_review
 from src.observability.tracing import document_agent
 from src.services.report_service import _literal as _literal  # Compatibilidad con src.red_team.reporting
 from src.services.report_service import order_findings, render_security_report
@@ -54,7 +54,8 @@ def run_report(state: SecurityState, runtime: AgentRuntime) -> SecurityState:
     ordered = order_findings(updated["findings"])
     enrich_document(runtime, "report", ordered, updated["artifacts"])
     validation = check_references(runtime, clean, updated["artifacts"])
-    updated["artifacts"]["final_report_md"] = render_security_report(
-        updated, scope, ordered, sanitize, validation=validation,
-    )
+    semantic_review(runtime, "report", ordered, updated)
+    updated["artifacts"]["final_report_md"] = append_review(
+        render_security_report(updated, scope, ordered, sanitize, validation=validation),
+        updated["artifacts"], runtime, include_report=True)
     return updated

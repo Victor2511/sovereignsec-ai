@@ -13,6 +13,7 @@ from src.skills.cloud_sec.control_mapping import ControlLinks
 from src.skills.grc.evidence_coverage import Coverage
 from src.skills.red_team.report_validation import ValidationSummary
 from src.skills.report.validate_references import ReferenceValidation
+from src.skills.semantic import SEMANTIC, Review, caption
 from src.skills.shared.summarize import Summary
 from src.skills.shared.word_count import Count
 from src.state.security_state import ProfileType
@@ -20,6 +21,7 @@ from src.state.security_state import ProfileType
 _REGISTRY = build_registry()
 # Adaptación explícita de los nombres históricos de artifacts.
 _KEYS = {
+    **{(s.ID.split(".")[0], s.ID): s.ID.replace(".", "_") for s in SEMANTIC},
     ("aegis", "aegis.redaction_summary"): "aegis_redaction_summary",
     ("ai_safety", "ai_safety.risk_classification"): "ai_safety_risk_classification",
     ("blue_team", "blue_team.evidence_timeline"): "blue_team_evidence_timeline",
@@ -31,12 +33,14 @@ _KEYS = {
     **{(agent, "shared.word_count"): f"{agent}_title_word_count" for agent in ("grc", "report")},
 }
 Output = (RedactionSummary | RiskClassification | Timeline | ControlLinks | ValidationSummary
-          | Coverage | ReferenceValidation | Summary | Count)
+          | Coverage | ReferenceValidation | Summary | Count | Review)
 Status = Literal["ok", "empty", "skipped", "error"]
 LABELS = {"ok": "Disponible", "empty": "Sin datos", "skipped": "Sin resultado", "error": "Resultado inválido"}
 
 
 def _status(value: Output) -> Status:
+    if isinstance(value, Review) and value.unavailable:
+        return "skipped"
     if isinstance(value, Summary):
         return "ok" if value.text.strip() else "empty"
     if isinstance(value, Count):
@@ -103,6 +107,8 @@ def skill_report(artifacts: dict, profile: ProfileType, *, agent: AgentId | None
     for (owner, skill), key in _KEYS.items():
         if agent is not None and owner != agent:
             continue
+        if key not in artifacts and _REGISTRY.resolve(skill).output_type is Review:
+            continue
         status, value = "skipped", None
         try:
             if key in artifacts:
@@ -129,6 +135,8 @@ def skill_report(artifacts: dict, profile: ProfileType, *, agent: AgentId | None
 
 def describe(row: SkillView) -> str:
     v = row.output
+    if isinstance(v, Review):
+        return caption(v)
     if v is None:
         return LABELS[row.status]
     if isinstance(v, Summary):

@@ -12,6 +12,7 @@ from .grc.evidence_coverage import EvidenceCoverage
 from .red_team.report_validation import ReportValidation
 from .registry import SkillRegistry
 from .report.validate_references import ValidateReferences
+from .semantic import SEMANTIC
 from .shared.summarize import Summarize
 from .shared.word_count import WordCount
 
@@ -21,7 +22,7 @@ AGENTS = get_args(AgentId)
 # Solo se registran clases locales. El YAML nunca elige qué código importar.
 IMPLEMENTATIONS = (
     WordCount, Summarize, EvidenceCoverage, ValidateReferences, SummarizeRedactions, ClassifyRisks,
-    EvidenceTimeline, ControlMapping, ReportValidation,
+    EvidenceTimeline, ControlMapping, ReportValidation, *SEMANTIC,
 )
 
 

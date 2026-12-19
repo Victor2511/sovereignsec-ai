@@ -12,7 +12,7 @@ from scripts.train_document import write_json
 from src.intelligence.deep_learning.architectures.document_classifier import DocumentMLP, LABELS
 from src.intelligence.deep_learning.evaluation.metrics import centroid_predictions, metrics
 from src.intelligence.embeddings import embed
-from src.intelligence.embeddings.e5 import SPEC
+from src.intelligence.embeddings.e5 import SPEC, load_tokenizer
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.profile_manager import PROJECT_ROOT
 
@@ -56,11 +56,7 @@ def normalize(x):
 
 def encoder(folder, prefix):
     import onnxruntime as ort
-    from tokenizers import Tokenizer
-
-    tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
-    tokenizer.no_padding()
-    tokenizer.no_truncation()
+    tokenizer = load_tokenizer((folder / "tokenizer.json").read_bytes())
     options = ort.SessionOptions()
     options.intra_op_num_threads = 2
     session = ort.InferenceSession(str(folder / "model.onnx"), options, providers=["CPUExecutionProvider"])

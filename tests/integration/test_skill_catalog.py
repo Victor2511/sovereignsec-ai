@@ -45,12 +45,15 @@ def test_inventory_matches_default_permissions_and_cli():
         "blue_team": "blue_team.evidence_timeline", "cloud_sec": "cloud_sec.control_mapping",
         "red_team": "red_team.report_validation",
     })
-    assert data["registered"] == sorted(data["skills"]) == sorted([*specific.values(), *shared])
+    optional = {"grc": ["grc.evidence_mapping", "grc.control_gap_semantic"],
+                "report": ["report.semantic_consistency", "report.citation_grounding"]}
+    assert data["registered"] == sorted(data["skills"]) == sorted(
+        [*specific.values(), *shared, *optional["grc"], *optional["report"]])
     assert len(data["agents"]) == 7
     assert data["grant_count"] == 22
     for name, agent in data["agents"].items():
         expected = [specific[name], *shared] if name in ("grc", "report") else [specific[name]]
-        assert agent["assigned"] == expected
+        assert agent["assigned"] == sorted(expected + optional.get(name, []))
         for profile in ("lite", "full"):
             assert agent["effective"][profile] == sorted(executor.allowed(name, profile)) == expected
     output = subprocess.check_output([sys.executable, "-m", "src.skills"])

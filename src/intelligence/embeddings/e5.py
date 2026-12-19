@@ -18,14 +18,29 @@ def verified(folder: Path, name: str) -> bytes:
     return data
 
 
+def load_tokenizer(data: bytes, max_length: int | None = None):
+    """Compatibilidad entre el entorno histórico 0.23 y la API compilada de tokenizers 1."""
+    from tokenizers import Tokenizer
+
+    tokenizer = Tokenizer.from_str(data.decode("utf8"))
+    if hasattr(tokenizer, "compile"):
+        from tokenizers import Truncation
+
+        tokenizer.padding = None
+        tokenizer.truncation = Truncation(max_length=max_length) if max_length else None
+        return tokenizer.compile()
+    tokenizer.no_padding()
+    if max_length:
+        tokenizer.enable_truncation(max_length=max_length)
+    else:
+        tokenizer.no_truncation()
+    return tokenizer
+
+
 class E5:
     def __init__(self, folder: Path):
         import onnxruntime as ort
-        from tokenizers import Tokenizer
-
-        self.tokenizer = Tokenizer.from_buffer(verified(folder, "tokenizer.json"))
-        self.tokenizer.no_padding()
-        self.tokenizer.enable_truncation(max_length=512)
+        self.tokenizer = load_tokenizer(verified(folder, "tokenizer.json"), 512)
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
         self.session = ort.InferenceSession(verified(folder, "model.onnx"), options,

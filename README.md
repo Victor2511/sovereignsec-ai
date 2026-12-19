@@ -51,6 +51,8 @@ La [fase 25](docs/fase-25-corpus-multilingue.md) reúne 200 documentos reales y 
 
 La [fase 26](docs/fase-26-rag-e5.md) añade `RAG_MODE=e5` y `RAG_MODE=e5_hybrid` con una colección GRC independiente. Ejecuta `python -m scripts.evaluate_rag_e5 --download --keep-index` para preparar el piloto. Se conserva `legacy` por defecto.
 
+La [fase 26.1](docs/fase-26-1-semantica-grc-report.md) incorpora cuatro skills opcionales de revisión semántica para GRC y Report. Se habilitan por separado en `config/skills.yaml`. Ejecuta `python -m scripts.check_semantic_skills` para verificar E5 local sin cambiar permisos.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell
