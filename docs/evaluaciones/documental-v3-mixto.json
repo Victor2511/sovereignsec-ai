@@ -1,0 +1,1811 @@
+{
+  "version": "mixed-v3",
+  "numpy": "2.5.5",
+  "labels": [
+    "politica",
+    "contrato",
+    "procedimiento",
+    "informe"
+  ],
+  "parameters": {
+    "seed": 42,
+    "epochs": 80,
+    "patience": 10,
+    "learning_rate": 0.003
+  },
+  "cross_validation": {
+    "mixed": {
+      "accuracy": 0.625,
+      "macro_f1": 0.6233266733266734,
+      "by_class": {
+        "politica": {
+          "support": 6,
+          "precision": 0.4,
+          "recall": 0.3333333333333333,
+          "f1": 0.36363636363636365
+        },
+        "contrato": {
+          "support": 6,
+          "precision": 0.5714285714285714,
+          "recall": 0.6666666666666666,
+          "f1": 0.6153846153846154
+        },
+        "procedimiento": {
+          "support": 6,
+          "precision": 1.0,
+          "recall": 0.6666666666666666,
+          "f1": 0.8
+        },
+        "informe": {
+          "support": 6,
+          "precision": 0.625,
+          "recall": 0.8333333333333334,
+          "f1": 0.7142857142857143
+        }
+      },
+      "matrix": [
+        [
+          2,
+          2,
+          0,
+          2
+        ],
+        [
+          2,
+          4,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          4,
+          1
+        ],
+        [
+          0,
+          1,
+          0,
+          5
+        ]
+      ]
+    },
+    "balanced": {
+      "accuracy": 0.6666666666666666,
+      "macro_f1": 0.6711538461538462,
+      "by_class": {
+        "politica": {
+          "support": 6,
+          "precision": 0.5,
+          "recall": 0.5,
+          "f1": 0.5
+        },
+        "contrato": {
+          "support": 6,
+          "precision": 0.5714285714285714,
+          "recall": 0.6666666666666666,
+          "f1": 0.6153846153846154
+        },
+        "procedimiento": {
+          "support": 6,
+          "precision": 1.0,
+          "recall": 0.6666666666666666,
+          "f1": 0.8
+        },
+        "informe": {
+          "support": 6,
+          "precision": 0.7142857142857143,
+          "recall": 0.8333333333333334,
+          "f1": 0.7692307692307693
+        }
+      },
+      "matrix": [
+        [
+          3,
+          2,
+          0,
+          1
+        ],
+        [
+          2,
+          4,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          4,
+          1
+        ],
+        [
+          0,
+          1,
+          0,
+          5
+        ]
+      ]
+    },
+    "v3": {
+      "accuracy": 0.3333333333333333,
+      "macro_f1": 0.2601010101010101,
+      "by_class": {
+        "politica": {
+          "support": 6,
+          "precision": 0.3333333333333333,
+          "recall": 0.16666666666666666,
+          "f1": 0.2222222222222222
+        },
+        "contrato": {
+          "support": 6,
+          "precision": 0.4,
+          "recall": 0.3333333333333333,
+          "f1": 0.36363636363636365
+        },
+        "procedimiento": {
+          "support": 6,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        },
+        "informe": {
+          "support": 6,
+          "precision": 0.3125,
+          "recall": 0.8333333333333334,
+          "f1": 0.45454545454545453
+        }
+      },
+      "matrix": [
+        [
+          1,
+          1,
+          0,
+          4
+        ],
+        [
+          2,
+          2,
+          0,
+          2
+        ],
+        [
+          0,
+          1,
+          0,
+          5
+        ],
+        [
+          0,
+          1,
+          0,
+          5
+        ]
+      ]
+    }
+  },
+  "selected": "balanced",
+  "manifest_sha256": "8b3b3094acd20f3894bf2e9c438552df7ce2ed814c7df6924037f805dfacde35",
+  "reference_sha256": "d8e5dae28a50847fe8eacdbc58897288b4624c67d5f2604f7b7d630d20f284f7",
+  "sha256": "ba23b89bb81803a1cd998d0812f6189cb35c49022094044cf51bd7d3abe55920",
+  "bytes": 272686,
+  "temperature": 1.499881384757193,
+  "train_size": 2760,
+  "selected_epoch": 72,
+  "epochs_run": 80,
+  "activation_recommended": false,
+  "external": {
+    "rules": {
+      "accuracy": 0.4166666666666667,
+      "macro_f1": 0.3142857142857143,
+      "by_class": {
+        "politica": {
+          "support": 3,
+          "precision": 0.2857142857142857,
+          "recall": 0.6666666666666666,
+          "f1": 0.4
+        },
+        "contrato": {
+          "support": 3,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        },
+        "procedimiento": {
+          "support": 3,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        },
+        "informe": {
+          "support": 3,
+          "precision": 0.75,
+          "recall": 1.0,
+          "f1": 0.8571428571428571
+        }
+      },
+      "matrix": [
+        [
+          2,
+          1,
+          0,
+          0
+        ],
+        [
+          2,
+          0,
+          0,
+          1
+        ],
+        [
+          3,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          3
+        ]
+      ]
+    },
+    "centroids": {
+      "accuracy": 0.3333333333333333,
+      "macro_f1": 0.30833333333333335,
+      "by_class": {
+        "politica": {
+          "support": 3,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        },
+        "contrato": {
+          "support": 3,
+          "precision": 0.2222222222222222,
+          "recall": 0.6666666666666666,
+          "f1": 0.3333333333333333
+        },
+        "procedimiento": {
+          "support": 3,
+          "precision": 0.5,
+          "recall": 0.3333333333333333,
+          "f1": 0.4
+        },
+        "informe": {
+          "support": 3,
+          "precision": 1.0,
+          "recall": 0.3333333333333333,
+          "f1": 0.5
+        }
+      },
+      "matrix": [
+        [
+          0,
+          3,
+          0,
+          0
+        ],
+        [
+          0,
+          2,
+          1,
+          0
+        ],
+        [
+          0,
+          2,
+          1,
+          0
+        ],
+        [
+          0,
+          2,
+          0,
+          1
+        ]
+      ]
+    },
+    "v3": {
+      "accuracy": 0.25,
+      "macro_f1": 0.20833333333333331,
+      "by_class": {
+        "politica": {
+          "support": 3,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        },
+        "contrato": {
+          "support": 3,
+          "precision": 0.2222222222222222,
+          "recall": 0.6666666666666666,
+          "f1": 0.3333333333333333
+        },
+        "procedimiento": {
+          "support": 3,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        },
+        "informe": {
+          "support": 3,
+          "precision": 1.0,
+          "recall": 0.3333333333333333,
+          "f1": 0.5
+        }
+      },
+      "matrix": [
+        [
+          0,
+          3,
+          0,
+          0
+        ],
+        [
+          1,
+          2,
+          0,
+          0
+        ],
+        [
+          1,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          2,
+          0,
+          1
+        ]
+      ],
+      "nll": 2.3194202413549334,
+      "brier": 1.081140095095245,
+      "ece": 0.466552500036969,
+      "bins": [
+        {
+          "bin": 4,
+          "count": 5,
+          "accuracy": 0.2,
+          "confidence": 0.46105847947752376
+        },
+        {
+          "bin": 7,
+          "count": 1,
+          "accuracy": 0.0,
+          "confidence": 0.794357354343657
+        },
+        {
+          "bin": 8,
+          "count": 2,
+          "accuracy": 0.5,
+          "confidence": 0.8578982935015617
+        },
+        {
+          "bin": 9,
+          "count": 4,
+          "accuracy": 0.25,
+          "confidence": 0.9457959154273073
+        }
+      ]
+    },
+    "mixed": {
+      "accuracy": 0.3333333333333333,
+      "macro_f1": 0.29924242424242425,
+      "by_class": {
+        "politica": {
+          "support": 3,
+          "precision": 0.3333333333333333,
+          "recall": 0.3333333333333333,
+          "f1": 0.3333333333333333
+        },
+        "contrato": {
+          "support": 3,
+          "precision": 0.25,
+          "recall": 0.6666666666666666,
+          "f1": 0.36363636363636365
+        },
+        "procedimiento": {
+          "support": 3,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        },
+        "informe": {
+          "support": 3,
+          "precision": 1.0,
+          "recall": 0.3333333333333333,
+          "f1": 0.5
+        }
+      },
+      "matrix": [
+        [
+          1,
+          2,
+          0,
+          0
+        ],
+        [
+          1,
+          2,
+          0,
+          0
+        ],
+        [
+          1,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          2,
+          0,
+          1
+        ]
+      ],
+      "nll": 1.844997429694489,
+      "brier": 0.9514013135883038,
+      "ece": 0.5282384253166066,
+      "bins": [
+        {
+          "bin": 3,
+          "count": 1,
+          "accuracy": 0.0,
+          "confidence": 0.35333642402052284
+        },
+        {
+          "bin": 4,
+          "count": 2,
+          "accuracy": 0.0,
+          "confidence": 0.4527803451095743
+        },
+        {
+          "bin": 5,
+          "count": 1,
+          "accuracy": 1.0,
+          "confidence": 0.590765868407308
+        },
+        {
+          "bin": 6,
+          "count": 1,
+          "accuracy": 1.0,
+          "confidence": 0.6856804904452338
+        },
+        {
+          "bin": 8,
+          "count": 3,
+          "accuracy": 0.3333333333333333,
+          "confidence": 0.8453363964278994
+        },
+        {
+          "bin": 9,
+          "count": 4,
+          "accuracy": 0.25,
+          "confidence": 0.9551002897821131
+        }
+      ]
+    },
+    "raw": {
+      "accuracy": 0.4166666666666667,
+      "macro_f1": 0.4409090909090909,
+      "by_class": {
+        "politica": {
+          "support": 3,
+          "precision": 0.5,
+          "recall": 0.3333333333333333,
+          "f1": 0.4
+        },
+        "contrato": {
+          "support": 3,
+          "precision": 0.25,
+          "recall": 0.6666666666666666,
+          "f1": 0.36363636363636365
+        },
+        "procedimiento": {
+          "support": 3,
+          "precision": 1.0,
+          "recall": 0.3333333333333333,
+          "f1": 0.5
+        },
+        "informe": {
+          "support": 3,
+          "precision": 1.0,
+          "recall": 0.3333333333333333,
+          "f1": 0.5
+        }
+      },
+      "matrix": [
+        [
+          1,
+          2,
+          0,
+          0
+        ],
+        [
+          1,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          2,
+          1,
+          0
+        ],
+        [
+          0,
+          2,
+          0,
+          1
+        ]
+      ],
+      "nll": 2.2130207053068145,
+      "brier": 1.0227132473476803,
+      "ece": 0.5347954414722114,
+      "bins": [
+        {
+          "bin": 3,
+          "count": 1,
+          "accuracy": 1.0,
+          "confidence": 0.36369164804455884
+        },
+        {
+          "bin": 5,
+          "count": 1,
+          "accuracy": 0.0,
+          "confidence": 0.5538715908482797
+        },
+        {
+          "bin": 6,
+          "count": 2,
+          "accuracy": 0.5,
+          "confidence": 0.6578213138116422
+        },
+        {
+          "bin": 8,
+          "count": 1,
+          "accuracy": 1.0,
+          "confidence": 0.80962722314579
+        },
+        {
+          "bin": 9,
+          "count": 7,
+          "accuracy": 0.2857142857142857,
+          "confidence": 0.9601928500550457
+        }
+      ]
+    },
+    "calibrated": {
+      "accuracy": 0.4166666666666667,
+      "macro_f1": 0.4409090909090909,
+      "by_class": {
+        "politica": {
+          "support": 3,
+          "precision": 0.5,
+          "recall": 0.3333333333333333,
+          "f1": 0.4
+        },
+        "contrato": {
+          "support": 3,
+          "precision": 0.25,
+          "recall": 0.6666666666666666,
+          "f1": 0.36363636363636365
+        },
+        "procedimiento": {
+          "support": 3,
+          "precision": 1.0,
+          "recall": 0.3333333333333333,
+          "f1": 0.5
+        },
+        "informe": {
+          "support": 3,
+          "precision": 1.0,
+          "recall": 0.3333333333333333,
+          "f1": 0.5
+        }
+      },
+      "matrix": [
+        [
+          1,
+          2,
+          0,
+          0
+        ],
+        [
+          1,
+          2,
+          0,
+          0
+        ],
+        [
+          0,
+          2,
+          1,
+          0
+        ],
+        [
+          0,
+          2,
+          0,
+          1
+        ]
+      ],
+      "nll": 1.683948744830352,
+      "brier": 0.9373432650228496,
+      "ece": 0.4723035425345996,
+      "bins": [
+        {
+          "bin": 3,
+          "count": 1,
+          "accuracy": 1.0,
+          "confidence": 0.33019301363524833
+        },
+        {
+          "bin": 4,
+          "count": 1,
+          "accuracy": 0.0,
+          "confidence": 0.46128390688487125
+        },
+        {
+          "bin": 5,
+          "count": 2,
+          "accuracy": 0.5,
+          "confidence": 0.5393874641136309
+        },
+        {
+          "bin": 6,
+          "count": 1,
+          "accuracy": 1.0,
+          "confidence": 0.6732927217376518
+        },
+        {
+          "bin": 7,
+          "count": 2,
+          "accuracy": 0.5,
+          "confidence": 0.7788226069643964
+        },
+        {
+          "bin": 8,
+          "count": 1,
+          "accuracy": 0.0,
+          "confidence": 0.877541486352136
+        },
+        {
+          "bin": 9,
+          "count": 4,
+          "accuracy": 0.25,
+          "confidence": 0.9239706775987585
+        }
+      ]
+    }
+  },
+  "decisions": [
+    {
+      "id": "a_politica1",
+      "actual": "politica",
+      "v3": "contrato",
+      "predicted": "contrato",
+      "raw_score": 0.9799057841300964,
+      "score": 0.906690776348114
+    },
+    {
+      "id": "a_contrato0",
+      "actual": "contrato",
+      "v3": "contrato",
+      "predicted": "contrato",
+      "raw_score": 0.9771023988723755,
+      "score": 0.9043143391609192
+    },
+    {
+      "id": "a_contrato1",
+      "actual": "contrato",
+      "v3": "contrato",
+      "predicted": "contrato",
+      "raw_score": 0.9052518606185913,
+      "score": 0.7722427248954773
+    },
+    {
+      "id": "a_contrato2",
+      "actual": "contrato",
+      "v3": "politica",
+      "predicted": "politica",
+      "raw_score": 0.9668380618095398,
+      "score": 0.8775415420532227
+    },
+    {
+      "id": "a_procedimiento0",
+      "actual": "procedimiento",
+      "v3": "contrato",
+      "predicted": "contrato",
+      "raw_score": 0.5538716316223145,
+      "score": 0.46128398180007935
+    },
+    {
+      "id": "a_procedimiento1",
+      "actual": "procedimiento",
+      "v3": "contrato",
+      "predicted": "contrato",
+      "raw_score": 0.9119221568107605,
+      "score": 0.7854024767875671
+    },
+    {
+      "id": "a_informe0",
+      "actual": "informe",
+      "v3": "contrato",
+      "predicted": "contrato",
+      "raw_score": 0.9944257736206055,
+      "score": 0.9581872224807739
+    },
+    {
+      "id": "a_informe1",
+      "actual": "informe",
+      "v3": "contrato",
+      "predicted": "contrato",
+      "raw_score": 0.9859040379524231,
+      "score": 0.926690399646759
+    },
+    {
+      "id": "a_extra0",
+      "actual": "politica",
+      "v3": "contrato",
+      "predicted": "contrato",
+      "raw_score": 0.6401357054710388,
+      "score": 0.51371830701828
+    },
+    {
+      "id": "a_extra1",
+      "actual": "politica",
+      "v3": "contrato",
+      "predicted": "politica",
+      "raw_score": 0.8096272349357605,
+      "score": 0.6732926964759827
+    },
+    {
+      "id": "a_extra2",
+      "actual": "procedimiento",
+      "v3": "politica",
+      "predicted": "procedimiento",
+      "raw_score": 0.36369162797927856,
+      "score": 0.33019280433654785
+    },
+    {
+      "id": "a_fiscal0",
+      "actual": "informe",
+      "v3": "informe",
+      "predicted": "informe",
+      "raw_score": 0.6755068898200989,
+      "score": 0.565056562423706
+    }
+  ],
+  "criteria": {
+    "macro_f1_ge_0.85": false,
+    "min_recall_ge_0.75": false,
+    "gain_ge_0.02": true
+  },
+  "test": {
+    "rules": {
+      "accuracy": 0.6349206349206349,
+      "macro_f1": 0.5387652136878143,
+      "by_class": {
+        "politica": {
+          "support": 4,
+          "precision": 0.06666666666666667,
+          "recall": 0.25,
+          "f1": 0.10526315789473684
+        },
+        "contrato": {
+          "support": 33,
+          "precision": 0.8666666666666667,
+          "recall": 0.7878787878787878,
+          "f1": 0.8253968253968254
+        },
+        "procedimiento": {
+          "support": 10,
+          "precision": 0.8571428571428571,
+          "recall": 0.6,
+          "f1": 0.7058823529411765
+        },
+        "informe": {
+          "support": 16,
+          "precision": 0.6363636363636364,
+          "recall": 0.4375,
+          "f1": 0.5185185185185185
+        }
+      },
+      "matrix": [
+        [
+          1,
+          2,
+          0,
+          1
+        ],
+        [
+          4,
+          26,
+          0,
+          3
+        ],
+        [
+          2,
+          2,
+          6,
+          0
+        ],
+        [
+          8,
+          0,
+          1,
+          7
+        ]
+      ]
+    },
+    "centroids": {
+      "accuracy": 0.8888888888888888,
+      "macro_f1": 0.8094136255900961,
+      "by_class": {
+        "politica": {
+          "support": 4,
+          "precision": 0.42857142857142855,
+          "recall": 0.75,
+          "f1": 0.5454545454545454
+        },
+        "contrato": {
+          "support": 33,
+          "precision": 0.9428571428571428,
+          "recall": 1.0,
+          "f1": 0.9705882352941176
+        },
+        "procedimiento": {
+          "support": 10,
+          "precision": 0.9090909090909091,
+          "recall": 1.0,
+          "f1": 0.9523809523809523
+        },
+        "informe": {
+          "support": 16,
+          "precision": 1.0,
+          "recall": 0.625,
+          "f1": 0.7692307692307693
+        }
+      },
+      "matrix": [
+        [
+          3,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          33,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          10,
+          0
+        ],
+        [
+          4,
+          1,
+          1,
+          10
+        ]
+      ]
+    },
+    "v3": {
+      "accuracy": 0.9682539682539683,
+      "macro_f1": 0.9609151213628826,
+      "by_class": {
+        "politica": {
+          "support": 4,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "contrato": {
+          "support": 33,
+          "precision": 0.9705882352941176,
+          "recall": 1.0,
+          "f1": 0.9850746268656716
+        },
+        "procedimiento": {
+          "support": 10,
+          "precision": 1.0,
+          "recall": 0.8,
+          "f1": 0.8888888888888888
+        },
+        "informe": {
+          "support": 16,
+          "precision": 0.9411764705882353,
+          "recall": 1.0,
+          "f1": 0.9696969696969697
+        }
+      },
+      "matrix": [
+        [
+          4,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          33,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          8,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          16
+        ]
+      ],
+      "nll": 0.15200158444334852,
+      "brier": 0.06768183224328198,
+      "ece": 0.08699784875456266,
+      "bins": [
+        {
+          "bin": 4,
+          "count": 2,
+          "accuracy": 0.0,
+          "confidence": 0.4546709662993401
+        },
+        {
+          "bin": 5,
+          "count": 4,
+          "accuracy": 1.0,
+          "confidence": 0.55229084705603
+        },
+        {
+          "bin": 6,
+          "count": 2,
+          "accuracy": 1.0,
+          "confidence": 0.6633745646582196
+        },
+        {
+          "bin": 7,
+          "count": 1,
+          "accuracy": 1.0,
+          "confidence": 0.7794982418426214
+        },
+        {
+          "bin": 8,
+          "count": 8,
+          "accuracy": 1.0,
+          "confidence": 0.8508737827324009
+        },
+        {
+          "bin": 9,
+          "count": 46,
+          "accuracy": 1.0,
+          "confidence": 0.9849147052134531
+        }
+      ]
+    },
+    "mixed": {
+      "accuracy": 0.9682539682539683,
+      "macro_f1": 0.9609151213628826,
+      "by_class": {
+        "politica": {
+          "support": 4,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "contrato": {
+          "support": 33,
+          "precision": 0.9705882352941176,
+          "recall": 1.0,
+          "f1": 0.9850746268656716
+        },
+        "procedimiento": {
+          "support": 10,
+          "precision": 1.0,
+          "recall": 0.8,
+          "f1": 0.8888888888888888
+        },
+        "informe": {
+          "support": 16,
+          "precision": 0.9411764705882353,
+          "recall": 1.0,
+          "f1": 0.9696969696969697
+        }
+      },
+      "matrix": [
+        [
+          4,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          33,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          8,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          16
+        ]
+      ],
+      "nll": 0.14207289380656846,
+      "brier": 0.06199504822733457,
+      "ece": 0.08360079768754838,
+      "bins": [
+        {
+          "bin": 3,
+          "count": 1,
+          "accuracy": 1.0,
+          "confidence": 0.3739866921531269
+        },
+        {
+          "bin": 5,
+          "count": 2,
+          "accuracy": 0.0,
+          "confidence": 0.5694513886506074
+        },
+        {
+          "bin": 6,
+          "count": 4,
+          "accuracy": 1.0,
+          "confidence": 0.6711093413344579
+        },
+        {
+          "bin": 7,
+          "count": 1,
+          "accuracy": 1.0,
+          "confidence": 0.7998664223479082
+        },
+        {
+          "bin": 8,
+          "count": 6,
+          "accuracy": 1.0,
+          "confidence": 0.853728675410149
+        },
+        {
+          "bin": 9,
+          "count": 49,
+          "accuracy": 1.0,
+          "confidence": 0.9773753059323654
+        }
+      ]
+    },
+    "raw": {
+      "accuracy": 0.9523809523809523,
+      "macro_f1": 0.9250881011608623,
+      "by_class": {
+        "politica": {
+          "support": 4,
+          "precision": 0.8,
+          "recall": 1.0,
+          "f1": 0.8888888888888888
+        },
+        "contrato": {
+          "support": 33,
+          "precision": 0.9705882352941176,
+          "recall": 1.0,
+          "f1": 0.9850746268656716
+        },
+        "procedimiento": {
+          "support": 10,
+          "precision": 1.0,
+          "recall": 0.8,
+          "f1": 0.8888888888888888
+        },
+        "informe": {
+          "support": 16,
+          "precision": 0.9375,
+          "recall": 0.9375,
+          "f1": 0.9375
+        }
+      },
+      "matrix": [
+        [
+          4,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          33,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          8,
+          1
+        ],
+        [
+          1,
+          0,
+          0,
+          15
+        ]
+      ],
+      "nll": 0.12397692703370511,
+      "brier": 0.06260917122574276,
+      "ece": 0.04130914885310545,
+      "bins": [
+        {
+          "bin": 5,
+          "count": 1,
+          "accuracy": 0.0,
+          "confidence": 0.5996029255706967
+        },
+        {
+          "bin": 6,
+          "count": 1,
+          "accuracy": 0.0,
+          "confidence": 0.6374185246795302
+        },
+        {
+          "bin": 7,
+          "count": 3,
+          "accuracy": 0.6666666666666666,
+          "confidence": 0.7360880960891528
+        },
+        {
+          "bin": 8,
+          "count": 4,
+          "accuracy": 1.0,
+          "confidence": 0.8724331439900898
+        },
+        {
+          "bin": 9,
+          "count": 54,
+          "accuracy": 1.0,
+          "confidence": 0.9880199404594756
+        }
+      ]
+    },
+    "calibrated": {
+      "accuracy": 0.9523809523809523,
+      "macro_f1": 0.9250881011608623,
+      "by_class": {
+        "politica": {
+          "support": 4,
+          "precision": 0.8,
+          "recall": 1.0,
+          "f1": 0.8888888888888888
+        },
+        "contrato": {
+          "support": 33,
+          "precision": 0.9705882352941176,
+          "recall": 1.0,
+          "f1": 0.9850746268656716
+        },
+        "procedimiento": {
+          "support": 10,
+          "precision": 1.0,
+          "recall": 0.8,
+          "f1": 0.8888888888888888
+        },
+        "informe": {
+          "support": 16,
+          "precision": 0.9375,
+          "recall": 0.9375,
+          "f1": 0.9375
+        }
+      },
+      "matrix": [
+        [
+          4,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          33,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          8,
+          1
+        ],
+        [
+          1,
+          0,
+          0,
+          15
+        ]
+      ],
+      "nll": 0.153317952895562,
+      "brier": 0.06630840323695732,
+      "ece": 0.09057071079213241,
+      "bins": [
+        {
+          "bin": 4,
+          "count": 1,
+          "accuracy": 0.0,
+          "confidence": 0.4812582629282261
+        },
+        {
+          "bin": 5,
+          "count": 2,
+          "accuracy": 0.0,
+          "confidence": 0.5520579368501557
+        },
+        {
+          "bin": 6,
+          "count": 2,
+          "accuracy": 1.0,
+          "confidence": 0.6253068254811212
+        },
+        {
+          "bin": 7,
+          "count": 4,
+          "accuracy": 1.0,
+          "confidence": 0.7531342610004415
+        },
+        {
+          "bin": 8,
+          "count": 9,
+          "accuracy": 1.0,
+          "confidence": 0.8664042927408784
+        },
+        {
+          "bin": 9,
+          "count": 45,
+          "accuracy": 1.0,
+          "confidence": 0.973747333935384
+        }
+      ]
+    }
+  },
+  "regression": {
+    "rules": {
+      "accuracy": 0.6640625,
+      "macro_f1": 0.6645258620689656,
+      "by_class": {
+        "politica": {
+          "support": 32,
+          "precision": 0.47058823529411764,
+          "recall": 1.0,
+          "f1": 0.64
+        },
+        "contrato": {
+          "support": 32,
+          "precision": 0.8846153846153846,
+          "recall": 0.71875,
+          "f1": 0.7931034482758621
+        },
+        "procedimiento": {
+          "support": 32,
+          "precision": 0.9375,
+          "recall": 0.46875,
+          "f1": 0.625
+        },
+        "informe": {
+          "support": 32,
+          "precision": 0.8333333333333334,
+          "recall": 0.46875,
+          "f1": 0.6
+        }
+      },
+      "matrix": [
+        [
+          32,
+          0,
+          0,
+          0
+        ],
+        [
+          8,
+          23,
+          0,
+          1
+        ],
+        [
+          14,
+          1,
+          15,
+          2
+        ],
+        [
+          14,
+          2,
+          1,
+          15
+        ]
+      ]
+    },
+    "centroids": {
+      "accuracy": 0.671875,
+      "macro_f1": 0.6664449259187116,
+      "by_class": {
+        "politica": {
+          "support": 32,
+          "precision": 0.8260869565217391,
+          "recall": 0.59375,
+          "f1": 0.6909090909090909
+        },
+        "contrato": {
+          "support": 32,
+          "precision": 0.5384615384615384,
+          "recall": 0.65625,
+          "f1": 0.5915492957746479
+        },
+        "procedimiento": {
+          "support": 32,
+          "precision": 0.7317073170731707,
+          "recall": 0.9375,
+          "f1": 0.821917808219178
+        },
+        "informe": {
+          "support": 32,
+          "precision": 0.64,
+          "recall": 0.5,
+          "f1": 0.5614035087719298
+        }
+      },
+      "matrix": [
+        [
+          19,
+          8,
+          0,
+          5
+        ],
+        [
+          0,
+          21,
+          7,
+          4
+        ],
+        [
+          0,
+          2,
+          30,
+          0
+        ],
+        [
+          4,
+          8,
+          4,
+          16
+        ]
+      ]
+    },
+    "v3": {
+      "accuracy": 0.7265625,
+      "macro_f1": 0.7287681744514143,
+      "by_class": {
+        "politica": {
+          "support": 32,
+          "precision": 0.6896551724137931,
+          "recall": 0.625,
+          "f1": 0.6557377049180327
+        },
+        "contrato": {
+          "support": 32,
+          "precision": 0.6428571428571429,
+          "recall": 0.84375,
+          "f1": 0.7297297297297297
+        },
+        "procedimiento": {
+          "support": 32,
+          "precision": 0.96,
+          "recall": 0.75,
+          "f1": 0.8421052631578947
+        },
+        "informe": {
+          "support": 32,
+          "precision": 0.6875,
+          "recall": 0.6875,
+          "f1": 0.6875
+        }
+      },
+      "matrix": [
+        [
+          20,
+          7,
+          0,
+          5
+        ],
+        [
+          2,
+          27,
+          0,
+          3
+        ],
+        [
+          2,
+          4,
+          24,
+          2
+        ],
+        [
+          5,
+          4,
+          1,
+          22
+        ]
+      ],
+      "nll": 0.795286784393616,
+      "brier": 0.40115929408643436,
+      "ece": 0.10283018847339975,
+      "bins": [
+        {
+          "bin": 3,
+          "count": 5,
+          "accuracy": 0.4,
+          "confidence": 0.3793764351612388
+        },
+        {
+          "bin": 4,
+          "count": 9,
+          "accuracy": 0.3333333333333333,
+          "confidence": 0.465482598424235
+        },
+        {
+          "bin": 5,
+          "count": 15,
+          "accuracy": 0.6666666666666666,
+          "confidence": 0.5566863610758334
+        },
+        {
+          "bin": 6,
+          "count": 15,
+          "accuracy": 0.6,
+          "confidence": 0.6465435046780537
+        },
+        {
+          "bin": 7,
+          "count": 14,
+          "accuracy": 0.8571428571428571,
+          "confidence": 0.7486211852152467
+        },
+        {
+          "bin": 8,
+          "count": 20,
+          "accuracy": 0.5,
+          "confidence": 0.8514296114440612
+        },
+        {
+          "bin": 9,
+          "count": 50,
+          "accuracy": 0.94,
+          "confidence": 0.9594810024936434
+        }
+      ]
+    },
+    "mixed": {
+      "accuracy": 0.703125,
+      "macro_f1": 0.7032775571620903,
+      "by_class": {
+        "politica": {
+          "support": 32,
+          "precision": 0.6451612903225806,
+          "recall": 0.625,
+          "f1": 0.6349206349206349
+        },
+        "contrato": {
+          "support": 32,
+          "precision": 0.6756756756756757,
+          "recall": 0.78125,
+          "f1": 0.7246376811594203
+        },
+        "procedimiento": {
+          "support": 32,
+          "precision": 0.8275862068965517,
+          "recall": 0.75,
+          "f1": 0.7868852459016393
+        },
+        "informe": {
+          "support": 32,
+          "precision": 0.6774193548387096,
+          "recall": 0.65625,
+          "f1": 0.6666666666666666
+        }
+      },
+      "matrix": [
+        [
+          20,
+          7,
+          0,
+          5
+        ],
+        [
+          4,
+          25,
+          0,
+          3
+        ],
+        [
+          2,
+          4,
+          24,
+          2
+        ],
+        [
+          5,
+          1,
+          5,
+          21
+        ]
+      ],
+      "nll": 0.8224404079122569,
+      "brier": 0.42223014108011836,
+      "ece": 0.09800851675770311,
+      "bins": [
+        {
+          "bin": 3,
+          "count": 5,
+          "accuracy": 0.8,
+          "confidence": 0.3563424382940441
+        },
+        {
+          "bin": 4,
+          "count": 11,
+          "accuracy": 0.36363636363636365,
+          "confidence": 0.4571621808055896
+        },
+        {
+          "bin": 5,
+          "count": 14,
+          "accuracy": 0.35714285714285715,
+          "confidence": 0.5500285516308291
+        },
+        {
+          "bin": 6,
+          "count": 13,
+          "accuracy": 0.46153846153846156,
+          "confidence": 0.65928561597989
+        },
+        {
+          "bin": 7,
+          "count": 17,
+          "accuracy": 0.7058823529411765,
+          "confidence": 0.7670101151883634
+        },
+        {
+          "bin": 8,
+          "count": 28,
+          "accuracy": 0.8214285714285714,
+          "confidence": 0.8660804117335743
+        },
+        {
+          "bin": 9,
+          "count": 40,
+          "accuracy": 0.9,
+          "confidence": 0.9434370532570575
+        }
+      ]
+    },
+    "raw": {
+      "accuracy": 0.6796875,
+      "macro_f1": 0.679602834096255,
+      "by_class": {
+        "politica": {
+          "support": 32,
+          "precision": 0.6551724137931034,
+          "recall": 0.59375,
+          "f1": 0.6229508196721312
+        },
+        "contrato": {
+          "support": 32,
+          "precision": 0.6666666666666666,
+          "recall": 0.75,
+          "f1": 0.7058823529411765
+        },
+        "procedimiento": {
+          "support": 32,
+          "precision": 0.8,
+          "recall": 0.75,
+          "f1": 0.7741935483870968
+        },
+        "informe": {
+          "support": 32,
+          "precision": 0.6060606060606061,
+          "recall": 0.625,
+          "f1": 0.6153846153846154
+        }
+      },
+      "matrix": [
+        [
+          19,
+          7,
+          0,
+          6
+        ],
+        [
+          2,
+          24,
+          1,
+          5
+        ],
+        [
+          2,
+          4,
+          24,
+          2
+        ],
+        [
+          6,
+          1,
+          5,
+          20
+        ]
+      ],
+      "nll": 0.913245868971837,
+      "brier": 0.44093629598287465,
+      "ece": 0.14916219409878706,
+      "bins": [
+        {
+          "bin": 3,
+          "count": 1,
+          "accuracy": 0.0,
+          "confidence": 0.38739626857897275
+        },
+        {
+          "bin": 4,
+          "count": 4,
+          "accuracy": 0.25,
+          "confidence": 0.4458929281870875
+        },
+        {
+          "bin": 5,
+          "count": 16,
+          "accuracy": 0.375,
+          "confidence": 0.5495706645468215
+        },
+        {
+          "bin": 6,
+          "count": 10,
+          "accuracy": 0.3,
+          "confidence": 0.6365971911710135
+        },
+        {
+          "bin": 7,
+          "count": 13,
+          "accuracy": 0.5384615384615384,
+          "confidence": 0.7457916320588273
+        },
+        {
+          "bin": 8,
+          "count": 17,
+          "accuracy": 0.5882352941176471,
+          "confidence": 0.8487837036761494
+        },
+        {
+          "bin": 9,
+          "count": 67,
+          "accuracy": 0.8955223880597015,
+          "confidence": 0.9647474050686395
+        }
+      ]
+    },
+    "calibrated": {
+      "accuracy": 0.6796875,
+      "macro_f1": 0.679602834096255,
+      "by_class": {
+        "politica": {
+          "support": 32,
+          "precision": 0.6551724137931034,
+          "recall": 0.59375,
+          "f1": 0.6229508196721312
+        },
+        "contrato": {
+          "support": 32,
+          "precision": 0.6666666666666666,
+          "recall": 0.75,
+          "f1": 0.7058823529411765
+        },
+        "procedimiento": {
+          "support": 32,
+          "precision": 0.8,
+          "recall": 0.75,
+          "f1": 0.7741935483870968
+        },
+        "informe": {
+          "support": 32,
+          "precision": 0.6060606060606061,
+          "recall": 0.625,
+          "f1": 0.6153846153846154
+        }
+      },
+      "matrix": [
+        [
+          19,
+          7,
+          0,
+          6
+        ],
+        [
+          2,
+          24,
+          1,
+          5
+        ],
+        [
+          2,
+          4,
+          24,
+          2
+        ],
+        [
+          6,
+          1,
+          5,
+          20
+        ]
+      ],
+      "nll": 0.7974725831829689,
+      "brier": 0.41153333879564924,
+      "ece": 0.07578704024398245,
+      "bins": [
+        {
+          "bin": 3,
+          "count": 4,
+          "accuracy": 0.25,
+          "confidence": 0.3692841657370247
+        },
+        {
+          "bin": 4,
+          "count": 14,
+          "accuracy": 0.35714285714285715,
+          "confidence": 0.46908202553258754
+        },
+        {
+          "bin": 5,
+          "count": 15,
+          "accuracy": 0.26666666666666666,
+          "confidence": 0.5456187024709447
+        },
+        {
+          "bin": 6,
+          "count": 16,
+          "accuracy": 0.5625,
+          "confidence": 0.6464546060197104
+        },
+        {
+          "bin": 7,
+          "count": 19,
+          "accuracy": 0.7368421052631579,
+          "confidence": 0.7593006309712905
+        },
+        {
+          "bin": 8,
+          "count": 30,
+          "accuracy": 0.8333333333333334,
+          "confidence": 0.8611208779923782
+        },
+        {
+          "bin": 9,
+          "count": 30,
+          "accuracy": 0.9666666666666667,
+          "confidence": 0.9377145476926658
+        }
+      ]
+    }
+  }
+}

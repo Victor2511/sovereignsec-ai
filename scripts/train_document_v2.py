@@ -56,7 +56,7 @@ def logits(x, weights):
 
 
 def export(output, weights, *, version=VERSION):
-    if version not in (VERSION, "synthetic-v3"):
+    if version not in (VERSION, "synthetic-v3", "mixed-v3"):
         raise ValueError("Versión de exportación desconocida.")
     path = output / f"models/exported/document-{version}.npz"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -73,7 +73,7 @@ def export(output, weights, *, version=VERSION):
     return classifier, digest, path.stat().st_size
 
 
-def evaluate(rows, data, training, models, classifier):
+def evaluate(rows, data, training, models, classifier, *, reference="v1"):
     x, y = data
     scores = {
         "rules": metrics(y, [rules(r.text) for r in rows]),
@@ -85,7 +85,7 @@ def evaluate(rows, data, training, models, classifier):
 
     before = forward(x, models["raw"])[2]
     after = forward(x, models["calibrated"])[2]
-    legacy = forward(x, models["v1"])[2].argmax(axis=1)
+    legacy = forward(x, models[reference])[2].argmax(axis=1)
     predictions = []
     for row, old, original, calibrated in zip(rows, legacy, before, after, strict=True):
         result = classifier.classify(row.text)
@@ -93,8 +93,9 @@ def evaluate(rows, data, training, models, classifier):
                 or result.label != LABELS[calibrated.argmax()]
                 or not np.isclose(result.score, calibrated.max(), atol=1e-6, rtol=1e-5)):
             raise ValueError(f"La exportación cambió la decisión o puntuación de {row.id}.")
-        predictions.append(dict(id=row.id, actual=row.label, v1=LABELS[old], predicted=result.label,
-                                raw_score=float(original.max()), score=float(result.score)))
+        predictions.append({"id": row.id, "actual": row.label, reference: LABELS[old],
+                            "predicted": result.label, "raw_score": float(original.max()),
+                            "score": float(result.score)})
     return scores, predictions
 
 

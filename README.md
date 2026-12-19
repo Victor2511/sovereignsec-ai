@@ -45,6 +45,8 @@ La [fase 22](docs/fase-22-dataset-documental-v3.md) prepara 2.298 ejemplos de cl
 
 La [fase 23](docs/fase-23-clasificador-documental-v3.md) entrena y calibra v3 con `python -m scripts.train_document_v3`. El piloto sigue desactivado tras comparar las tres versiones en 63 casos nuevos y 128 históricos.
 
+La [fase 24](docs/fase-24-documentos-reales.md) compara v3 con dos variantes entrenadas con documentos reales. El piloto equilibrado acierta 5 de 12 casos externos frente a 3 de v3 y sigue desactivado.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell
