@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- La [fase 25](fase-25-corpus-multilingue.md) reúne 200 documentos reales y compara E5 y MiniLM multilingües con los vectores léxicos. E5 acierta 24/32 en español y 51/56 en inglés. La evaluación permanece fuera del MVP.
+
 - La [fase 24](fase-24-documentos-reales.md) compara v3 con dos variantes entrenadas con documentos reales. El piloto equilibrado acierta 5 de 12 casos externos frente a 3 de v3 y sigue desactivado.
 
 - La [fase 23](fase-23-clasificador-documental-v3.md) entrena y calibra v3 con `python -m scripts.train_document_v3`. El piloto sigue desactivado tras comparar las tres versiones en 63 casos nuevos y 128 históricos.

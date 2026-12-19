@@ -47,6 +47,8 @@ La [fase 23](docs/fase-23-clasificador-documental-v3.md) entrena y calibra v3 co
 
 La [fase 24](docs/fase-24-documentos-reales.md) compara v3 con dos variantes entrenadas con documentos reales. El piloto equilibrado acierta 5 de 12 casos externos frente a 3 de v3 y sigue desactivado.
 
+La [fase 25](docs/fase-25-corpus-multilingue.md) reúne 200 documentos reales y compara E5 y MiniLM multilingües con los vectores léxicos. E5 acierta 24/32 en español y 51/56 en inglés. La evaluación permanece fuera del MVP.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell
