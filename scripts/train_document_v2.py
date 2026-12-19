@@ -55,13 +55,15 @@ def logits(x, weights):
     return hidden @ weights["w3"] + weights["b3"]
 
 
-def export(output, weights):
-    path = output / f"models/exported/document-{VERSION}.npz"
+def export(output, weights, *, version=VERSION):
+    if version not in (VERSION, "synthetic-v3"):
+        raise ValueError("Versión de exportación desconocida.")
+    path = output / f"models/exported/document-{version}.npz"
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(path, **weights)
     digest = sha256(path.read_bytes()).hexdigest()
     config = {"document_classifier": {
-        "enabled": True, "architecture": "document_mlp_v1", "version": VERSION, "sha256": digest,
+        "enabled": True, "architecture": "document_mlp_v1", "version": version, "sha256": digest,
     }}
     (output / "config").mkdir(exist_ok=True)
     (output / "config/models.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")

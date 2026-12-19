@@ -43,6 +43,8 @@ La [fase 21](docs/fase-21-fuentes-documentales.md) registra las fuentes del BOE 
 
 La [fase 22](docs/fase-22-dataset-documental-v3.md) prepara 2.298 ejemplos de clasificación y 618 extractos normativos por separado. Ejecuta `python -m scripts.build_document_v3` tras verificar las fuentes. El proceso no entrena modelos ni modifica el índice activo.
 
+La [fase 23](docs/fase-23-clasificador-documental-v3.md) entrena y calibra v3 con `python -m scripts.train_document_v3`. El piloto sigue desactivado tras comparar las tres versiones en 63 casos nuevos y 128 históricos.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell
