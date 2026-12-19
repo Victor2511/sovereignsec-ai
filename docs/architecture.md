@@ -33,3 +33,5 @@ La [fase 15](fase-15-calibracion-documental.md) separa la selección de pesos, l
 La [fase 16](fase-16-integridad.md) combina cambios independientes de sesiones locales, avisa de conflictos de edición y conserva los hallazgos con identificadores repetidos. Cada rama paralela puede retirar sus propios artefactos. La persistencia usa `filelock`, incluido en las dependencias del proyecto.
 
 La [fase 17](fase-17-resultados-skills.md) incorpora `src/services/skill_results.py` para validar las once asignaciones y presentar sus resultados en la CLI y Streamlit. El formato JSON v1 identifica agente, skill, perfil y estado, y se consulta sin ejecutar el grafo ni incorporar archivos importados al caso.
+
+La [fase 18](fase-18-observabilidad-avanzada.md) correlaciona el grafo, los agentes y las skills con una traza local por ejecución. La auditoría sigue desactivada por defecto. Incluye rotación, retención y recuento de descartes. Consulta las últimas trazas con `python -m src.observability.metrics --recent 5` y selecciona una mediante `--trace ID`.

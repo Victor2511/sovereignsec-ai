@@ -10,7 +10,7 @@ from src.skills.catalog import AGENTS
 
 from . import audit_log
 
-_trace = ContextVar("document_trace", default=None)
+_span = ContextVar("document_span", default=None)
 
 
 @dataclass
@@ -24,8 +24,10 @@ def observe(operation, profile, agent=None, *, version=None, denied=()):
     if not audit_log.enabled():
         yield outcome
         return
-    trace_id = _trace.get() or uuid4().hex
-    token = _trace.set(trace_id)
+    parent = None if operation == "workflow" else _span.get()
+    trace_id = parent[0] if parent else uuid4().hex
+    span_id = uuid4().hex
+    token = _span.set((trace_id, span_id))
     start = perf_counter_ns()
     try:
         yield outcome
@@ -33,10 +35,11 @@ def observe(operation, profile, agent=None, *, version=None, denied=()):
         outcome.status = "denied" if isinstance(exc, denied) else "error"
         raise
     finally:
-        _trace.reset(token)
+        _span.reset(token)
         try:
             audit_log.append(audit_log.Event(
                 timestamp_ms=time_ns() // 1_000_000, trace_id=trace_id,
+                span_id=span_id, parent_span_id=parent[1] if parent else None,
                 operation=operation, profile=profile if profile in ("lite", "full") else "other",
                 agent=agent if agent is None or agent in AGENTS else "other",
                 status=outcome.status, version=version,
@@ -44,7 +47,7 @@ def observe(operation, profile, agent=None, *, version=None, denied=()):
             ))
         except (OSError, ValueError):
             # Una auditoría no disponible nunca sustituye el resultado ni la excepción original.
-            pass
+            audit_log.record_drop()
 
 
 def document_agent(name):

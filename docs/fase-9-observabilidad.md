@@ -1,5 +1,7 @@
 # Fase 9 · Observabilidad documental
 
+> La [fase 18](fase-18-observabilidad-avanzada.md) actualiza la correlación de trazas, la coordinación entre procesos, los límites de almacenamiento y las consultas. Aquí se conserva el diseño original.
+
 Base `7e2c333` en `feat/skills-and-dl-mvp`. El plan agrupa el cierre en las etapas 9 y 10. Esta entrega cubre métricas, trazas y auditoría del flujo documental. Se mantienen las rutas públicas y los adaptadores de compatibilidad. Queda pendiente revisar sus consumidores en la fase 10.
 
 ## Activación y reversión

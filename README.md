@@ -33,6 +33,8 @@ La [fase 16](docs/fase-16-integridad.md) combina cambios independientes de sesio
 
 La [fase 17](docs/fase-17-resultados-skills.md) permite añadir resultados al informe con `python -m src.main run --skills` o exportarlos con `python -m src.main run --skills json > skills.json`. Abre el JSON en **GRC Líder → Consultar resultados de skills de otra ejecución**. Aegis, AI Safety y GRC también permiten descargar sus resultados locales.
 
+La [fase 18](docs/fase-18-observabilidad-avanzada.md) correlaciona el grafo, los agentes y las skills con una traza local por ejecución. La auditoría sigue desactivada por defecto. Incluye rotación, retención y recuento de descartes. Consulta las últimas trazas con `python -m src.observability.metrics --recent 5` y selecciona una mediante `--trace ID`.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell

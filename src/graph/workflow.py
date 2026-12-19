@@ -20,6 +20,7 @@ from src.core import BaseAgent
 from src.graph.nodes import parallel_node
 from src.graph.reducers import join_nodes
 from src.intelligence.rag import retrieve_controls
+from src.observability.tracing import observe
 from src.runtime.dependencies import AgentRuntime, create_runtime
 from src.runtime.profile_manager import load_profile
 from src.state.security_state import ProfileType, SecurityState
@@ -153,11 +154,14 @@ def run_workflow(
     elif profile is not None and runtime.profile.name != profile:
         raise ValueError("El perfil solicitado debe coincidir con el perfil del runtime.")
 
-    scope = runtime.aegisdoc.sanitize(target_scope, sensitivity="public")
-    state = _initial_state(scope.sanitized_context, runtime.profile.name)
-    state["redaction_log"] = [f"Alcance · {entry}" for entry in scope.redaction_log]
-    graph = build_workflow(runtime, evidence)
-    with tracing_context(enabled=False):
-        return cast(SecurityState, graph.invoke(state, config={
+    with observe("workflow", runtime.profile.name) as outcome, tracing_context(enabled=False):
+        scope = runtime.aegisdoc.sanitize(target_scope, sensitivity="public")
+        state = _initial_state(scope.sanitized_context, runtime.profile.name)
+        state["redaction_log"] = [f"Alcance · {entry}" for entry in scope.redaction_log]
+        graph = build_workflow(runtime, evidence)
+        result = cast(SecurityState, graph.invoke(state, config={
             "max_concurrency": runtime.profile.max_concurrent_agents,
         }))
+        if result["errors"]:
+            outcome.status = "degraded"
+        return result
