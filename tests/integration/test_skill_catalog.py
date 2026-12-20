@@ -46,6 +46,7 @@ def test_inventory_matches_default_permissions_and_cli():
         "red_team": "red_team.report_validation",
     })
     optional = {"ai_safety": ["ai_safety.risk_dl"],
+                "blue_team": ["blue_team.log_anomaly_score"],
                 "grc": ["grc.evidence_mapping", "grc.control_gap_semantic"],
                 "report": ["report.semantic_consistency", "report.citation_grounding"]}
     assert data["registered"] == sorted(data["skills"]) == sorted(

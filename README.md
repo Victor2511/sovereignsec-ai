@@ -55,6 +55,8 @@ La [fase 26.1](docs/fase-26-1-semantica-grc-report.md) incorpora cuatro skills o
 
 La [fase 27](docs/fase-27-ai-safety.md) incorpora la clasificación multietiqueta opcional de AI Safety con E5 local. Ejecuta `python -m scripts.check_ai_safety --demo` para ver las 32 predicciones de prueba sin cambiar permisos.
 
+La [fase 29](docs/fase-29-anomalias-blue-team.md) incorpora un autoencoder local opcional para Blue Team, desactivado por defecto. Ejecuta `python -m scripts.check_blue_anomaly --demo` para ver dos ventanas de eventos sintéticos sin modificar la configuración.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell

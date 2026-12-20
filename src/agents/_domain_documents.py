@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from src.core import SkillContext, SkillRequest
 from src.skills.blue_team.evidence_timeline import EvidenceDates, EvidenceTimeline, Stamp
+from src.skills.blue_team.log_anomaly import LogAnomaly
 from src.skills.cloud_sec.control_mapping import CONTROL_MAP, CloudReferences, ControlMapping
 from src.skills.red_team.report_validation import ReportRow, ReportRows, ReportValidation
 from src.state.security_state import Finding
@@ -103,6 +104,15 @@ def _apply(
     request = SkillRequest(context=context, payload=prepare())
     result = executor.execute(request, agent_id=agent, profile=profile)
     artifacts[key] = result.output.model_dump_json()
+
+
+def anomalies(runtime: AgentRuntime, logs: str, artifacts: dict[str, str]) -> None:
+    def prepare():
+        from src.tools.blue_windows import project
+
+        return project(logs)
+
+    _apply(runtime, "blue_team", LogAnomaly.ID, artifacts, prepare)
 
 
 def timeline(runtime: AgentRuntime, logs: str, artifacts: dict[str, str]) -> None:

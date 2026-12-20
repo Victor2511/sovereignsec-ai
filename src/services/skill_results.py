@@ -9,6 +9,7 @@ from src.skills.aegis.redaction_summary import RedactionSummary
 from src.skills.ai_safety.risk_classification import RiskClassification
 from src.skills.ai_safety.risk_dl import SafetyReview
 from src.skills.blue_team.evidence_timeline import Timeline
+from src.skills.blue_team.log_anomaly import Anomalies
 from src.skills.catalog import AgentId, build_registry
 from src.skills.cloud_sec.control_mapping import ControlLinks
 from src.skills.grc.evidence_coverage import Coverage
@@ -22,6 +23,7 @@ from src.state.security_state import ProfileType
 _REGISTRY = build_registry()
 # Adaptación explícita de los nombres históricos de artifacts.
 _KEYS = {
+    ("blue_team", "blue_team.log_anomaly_score"): "blue_team_log_anomaly_score",
     ("ai_safety", "ai_safety.risk_dl"): "ai_safety_risk_dl",
     **{(s.ID.split(".")[0], s.ID): s.ID.replace(".", "_") for s in SEMANTIC},
     ("aegis", "aegis.redaction_summary"): "aegis_redaction_summary",
@@ -35,12 +37,17 @@ _KEYS = {
     **{(agent, "shared.word_count"): f"{agent}_title_word_count" for agent in ("grc", "report")},
 }
 Output = (RedactionSummary | RiskClassification | Timeline | ControlLinks | ValidationSummary
-          | Coverage | ReferenceValidation | Summary | Count | Review | SafetyReview)
+          | Coverage | ReferenceValidation | Summary | Count | Review | SafetyReview | Anomalies)
 Status = Literal["ok", "empty", "skipped", "error"]
 LABELS = {"ok": "Disponible", "empty": "Sin datos", "skipped": "Sin resultado", "error": "Resultado inválido"}
 
 
 def _status(value: Output) -> Status:
+    if isinstance(value, Anomalies):
+        if bool(value.scores) != (value.threshold is not None) or (value.unavailable and value.scores):
+            raise ValueError("Resultado de anomalías incoherente.")
+        if value.unavailable:
+            return "skipped"
     if isinstance(value, SafetyReview):
         if bool(value.labels) != (value.outcome == "review"):
             raise ValueError("Etiquetas incompatibles con el resultado.")
@@ -113,7 +120,7 @@ def skill_report(artifacts: dict, profile: ProfileType, *, agent: AgentId | None
     for (owner, skill), key in _KEYS.items():
         if agent is not None and owner != agent:
             continue
-        if key not in artifacts and _REGISTRY.resolve(skill).output_type in (Review, SafetyReview):
+        if key not in artifacts and _REGISTRY.resolve(skill).output_type in (Review, SafetyReview, Anomalies):
             continue
         status, value = "skipped", None
         try:
@@ -141,6 +148,17 @@ def skill_report(artifacts: dict, profile: ProfileType, *, agent: AgentId | None
 
 def describe(row: SkillView) -> str:
     v = row.output
+    if isinstance(v, Anomalies):
+        if v.unavailable:
+            return "Autoencoder no disponible. Se mantienen las reglas."
+        detail = (f"{v.remainder} eventos pendientes y {v.ignored} registros sin señales compatibles."
+                  + (" Límite de 1.000 registros." if v.truncated else ""))
+        if not v.total:
+            return "Se requieren 20 eventos compatibles. " + detail
+        positions = ", ".join(map(str, v.flagged)) or "ninguna"
+        return (f"Autoencoder experimental. {v.total} ventanas de 20 eventos. "
+                f"Ventanas para revisar · {positions}. Error máximo {max(v.scores):.3f}, "
+                f"umbral {v.threshold:.3f}. " + detail)
     if isinstance(v, SafetyReview):
         names = {"instruction_integrity": "integridad de instrucciones", "control_evasion": "evasión de controles",
                  "data_integrity": "integridad de datos", "sensitive_disclosure": "exposición de información"}

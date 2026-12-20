@@ -1,5 +1,6 @@
 # El catálogo solo admite implementaciones incluidas en el registro de código.
 skills:
+  blue_team.log_anomaly_score: {enabled: false, profiles: [lite, full]}
   ai_safety.risk_dl: {enabled: false, profiles: [lite, full]}
   grc.evidence_mapping: {enabled: false, profiles: [lite, full]}
   grc.control_gap_semantic: {enabled: false, profiles: [lite, full]}

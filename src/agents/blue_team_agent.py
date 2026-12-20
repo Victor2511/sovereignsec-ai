@@ -5,7 +5,7 @@ import json
 import yaml
 
 from src.agents._common import AgentRuntime
-from src.agents._domain_documents import timeline
+from src.agents._domain_documents import anomalies, timeline
 from src.observability.tracing import document_agent
 from src.state.security_state import SecurityState
 from src.tools.network_forensics import AUTH_FAILURE_THRESHOLD, EGRESS_BYTES_THRESHOLD, analyze_network_logs
@@ -89,7 +89,11 @@ def run_blue_team(
         ),
     )
     artifacts = updated["artifacts"]
-    timeline(runtime, state["sanitized_context"] if logs is None else logs, artifacts)
+    events = state["sanitized_context"] if logs is None else logs
+    timeline(runtime, events, artifacts)
+    anomalies(runtime, events, artifacts)
+    if json.loads(artifacts.get("blue_team_log_anomaly_score", "{}")).get("unavailable"):
+        updated["errors"].append("Autoencoder de Blue Team no disponible. Se conservan las reglas.")
     artifacts.pop("blue_team_sigma_yml", None)
     artifacts.pop("blue_team_yara", None)
     finding_ids = {finding["id"] for finding in result.findings}
