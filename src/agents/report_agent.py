@@ -6,6 +6,7 @@ from src.agents._common import AgentRuntime
 from src.agents._document_skills import append_review, check_references, enrich_document, semantic_review
 from src.observability.tracing import document_agent
 from src.services.report_service import _literal as _literal  # Compatibilidad con src.red_team.reporting
+from src.intelligence.llm.routing import TASKS
 from src.services.report_service import order_findings, render_security_report
 from src.state.security_state import Finding, SecurityState
 from src.tools._findings import FindingRule
@@ -58,4 +59,15 @@ def run_report(state: SecurityState, runtime: AgentRuntime) -> SecurityState:
     updated["artifacts"]["final_report_md"] = append_review(
         render_security_report(updated, scope, ordered, sanitize, validation=validation),
         updated["artifacts"], runtime, include_report=True)
+    if runtime.document_route is not None:
+        artifacts = updated["artifacts"]
+        sections = ["", "## Revisión documental asistida"]
+        for agent in TASKS:
+            provider = artifacts.get(f"{agent}_provider", "sin inferencia")
+            sections.extend(("", f"### {agent} · {provider}"))
+            if agent == "report" and "report_analysis" in artifacts:
+                sections.append("Ver la síntesis asistida del informe.")
+            else:
+                sections.append(_literal(artifacts.get(f"{agent}_analysis", "Sin respuesta del modelo.")))
+        artifacts["final_report_md"] += "\n".join(sections) + "\n"
     return updated

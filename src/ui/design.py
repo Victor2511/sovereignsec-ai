@@ -7,6 +7,7 @@ import streamlit as st
 
 from src.runtime.profile_manager import load_environment, load_profile
 from src.intelligence.llm.provider import deepseek_config
+from src.intelligence.llm.routing import mode_for
 
 
 def _icon(svg: str) -> str:
@@ -27,8 +28,7 @@ def masthead() -> None:
               <rect x="3" y="4" width="18" height="13" rx="2"/>
               <path d="M12 17v4M7 21h10"/>
             </svg>""")
-    local = load_environment().get("LLM_PROVIDER", "ollama") == "ollama"
-    provider = "Modelo local" if local else "Proveedor externo"
+    provider = {"local": "Ollama local", "cloud": "DeepSeek", "hybrid": "Híbrido"}[mode_for(load_environment())]
     st.html(f"""
         <div class="ss-top">
           <div class="ss-brand">
@@ -56,9 +56,10 @@ def panel_title(icon: str, title: str) -> None:
 def profile_details(profile: str) -> None:
     settings = load_environment()
     config = load_profile(profile, environ=settings)
-    local = settings.get("LLM_PROVIDER", "ollama") == "ollama"
+    mode = mode_for(settings)
+    local = mode != "cloud"
     name = config.default_ollama_model if local else settings.get("EXTERNAL_API_MODEL", "")
-    if settings.get("LLM_PROVIDER") == "deepseek":
+    if not local:
         try:
             _, name = deepseek_config(settings)
         except ValueError:
@@ -70,6 +71,8 @@ def profile_details(profile: str) -> None:
               </svg>""")
     tokens = f"{config.max_context_tokens:,}".replace(",", " ")
     detail = f"Ollama · {tokens} tokens de contexto" if local else "API externa · solo material público"
+    if mode == "hybrid":
+        detail = "Ollama privado · DeepSeek para notas públicas"
     st.html(f"""
         <div class="ss-model">
           <div>{chip}Modelo configurado</div>

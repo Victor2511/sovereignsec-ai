@@ -24,6 +24,7 @@ from src.red_team.reporting import render_bundle
 from src.red_team.scope import ScopePolicy
 from src.red_team.tools import FORMATS
 from src.runtime.llm_client import LLMClient
+from src.intelligence.llm.routing import mode_for
 from src.runtime.profile_manager import load_environment, load_profile
 from src.memory.session_store import SessionConflict
 from src.services.ocr import configure_tesseract
@@ -508,6 +509,8 @@ def show_red_team() -> None:
                     settings = load_environment()
                     st.write("Consultando modelo local en Ollama...")
                     try:
+                        if mode_for(settings) == "cloud":
+                            raise ValueError("El chat de casos queda reservado al modelo local.")
                         llm = LLMClient(load_profile("full", environ=settings), environ=settings, timeout=180.0)
                         reply = ask_red_team_copilot(
                             llm,

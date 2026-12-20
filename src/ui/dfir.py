@@ -18,6 +18,7 @@ from src.agents.blue_team_case import (
 )
 from src.privacy.aegisdoc import AegisDoc
 from src.intelligence.llm import LLMClient
+from src.intelligence.llm.routing import private_settings
 from src.runtime.profile_manager import load_environment, load_profile
 from src.tools.capture_forensics import analyze_capture
 from src.tools.dfir_evidence import EvidenceBuilder, clean_text
@@ -597,10 +598,10 @@ def show_dfir_case(profile=None) -> None:
                     status.write("Verificando plugins de memoria y evidencias del caso...")
                     case = _run_memory_plugins(case, memory_plugins_for_question(question, mode))
                     status.write("Correlacionando hallazgos y preparando respuesta...")
-                    settings = load_environment()
+                    settings = private_settings(load_environment())
                     llm = (
                         LLMClient(load_profile(profile, environ=settings), environ=settings, timeout=5)
-                        if case and settings.get("LLM_PROVIDER", "ollama") == "ollama"
+                        if case and settings is not None
                         else None
                     )
                     answer = answer_case(

@@ -110,20 +110,24 @@ def test_cli_send(monkeypatch, capsys):
 def test_streamlit_opt_in(monkeypatch):
     calls = []
 
-    def handle(self, request, **kwargs):
-        calls.append(json.loads(request.content)["messages"][0]["content"])
-        return httpx.Response(200, request=request, json={"choices": [{"message": {"content": "Resumen"}}]})
+    def review(scope, evidence, **kwargs):
+        calls.append((evidence.text, kwargs["public_notes"]))
+        return {"contains_sensitive_data": False, "artifacts": {"final_report_md": "Informe"}, "errors": []}
 
-    monkeypatch.setattr(httpx.Client, "send", handle)
-    monkeypatch.setattr("src.ui.public_llm.load_environment", lambda: dict(CLOUD, LLM_PROVIDER="ollama"))
-    app = AppTest.from_string("from src.ui.public_llm import show_public_llm\nshow_public_llm('lite')").run()
+    monkeypatch.setattr("src.ui.inference.run_workflow", review)
+    monkeypatch.setattr("src.ui.inference.load_environment", lambda: dict(CLOUD, INFERENCE_MODE="local"))
+    app = AppTest.from_string(
+        "from src.ui.inference import global_selector, document_workflow\n"
+        "from src.intelligence.llm.routing import select_mode\n"
+        "with select_mode(global_selector()): document_workflow('lite')"
+    ).run()
     app.text_area[0].set_value("Texto interno")
-    app.radio[0].set_value("deepseek").run()
+    app.selectbox[0].set_value("cloud").run()
     assert not app.exception and not app.text_area[0].value and not app.checkbox[0].value
     app.text_area[0].set_value(TEXT)
     app.button[0].click().run()
-    assert app.error and not calls
+    assert app.warning and not calls
     app.text_area[0].set_value(TEXT)
     app.checkbox[0].check()
     app.button[0].click().run()
-    assert not app.exception and calls == [TEXT] and app.text[0].value == "Resumen"
+    assert not app.exception and calls == [(TEXT, True)]

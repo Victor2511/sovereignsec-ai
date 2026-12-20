@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from src.intelligence.llm import ExternalInferenceBlocked, InferenceError
+from src.intelligence.llm import ExternalInferenceBlocked, InferenceError, LLMClient
+from src.intelligence.llm.routing import DocumentRoute
 from src.intelligence.rag import build_prompt, clip_utf8, merge_controls, retrieve_controls
 from src.privacy.aegisdoc import AegisDoc, Sensitivity
 from src.runtime.profile_manager import RuntimeProfile
@@ -14,7 +15,6 @@ from src.skills import SkillExecutor, load_executor
 from src.state.security_state import Finding, SecurityState, merge_findings
 
 if TYPE_CHECKING:
-    from src.intelligence.llm import LLMClient
     from src.memory.chroma_store import ChromaStore
 
 
@@ -24,6 +24,22 @@ class AgentRuntime:
     store: ChromaStore
     llm: LLMClient | None
     aegisdoc: AegisDoc = field(default_factory=AegisDoc)
+    document_route: DocumentRoute | None = None
+
+    def analyze_document(self, agent, sensitive, artifacts, errors):
+        route = self.document_route
+        if route is None:
+            return
+        key = f"{agent}_analysis"
+        artifacts.pop(key, None)
+        artifacts.pop(f"{agent}_provider", None)
+        try:
+            text = route.analyze(agent, sensitive=sensitive)
+            clean = self.aegisdoc.sanitize(text, sensitivity="internal").sanitized_context
+            artifacts[key] = clip_utf8(clean, self.profile.max_context_tokens // 2)
+            artifacts[f"{agent}_provider"] = route.provider
+        except (InferenceError, ExternalInferenceBlocked, ValueError):
+            errors.append(f"{agent}: inferencia documental no disponible.")
 
     @cached_property
     def document_skills(self) -> SkillExecutor:
@@ -73,6 +89,9 @@ class AgentRuntime:
             "artifacts": dict(state["artifacts"]),
             "errors": list(state["errors"]),
         }
+        if self.document_route is not None:
+            self.analyze_document(agent, updated["contains_sensitive_data"], updated["artifacts"], updated["errors"])
+            return updated
         source = updated["findings"] if summarize_all else findings
         input_budget = max(1, self.profile.max_context_tokens // 2)
         prompt = build_prompt(
@@ -81,6 +100,7 @@ class AgentRuntime:
         )
         artifact = f"{agent}_analysis"
         updated["artifacts"].pop(artifact, None)
+        updated["artifacts"].pop(f"{agent}_provider", None)
         try:
             if self.llm is None:
                 raise InferenceError("No hay cliente de inferencia configurado.")
@@ -89,4 +109,6 @@ class AgentRuntime:
             updated["errors"].append(f"{agent}: inferencia no disponible.")
         else:
             updated["artifacts"][artifact] = clip_utf8(sanitize(answer), input_budget)
+            if isinstance(self.llm, LLMClient):
+                updated["artifacts"][f"{agent}_provider"] = "ollama"
         return updated

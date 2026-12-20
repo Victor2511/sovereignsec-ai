@@ -123,6 +123,9 @@ def main(argv: list[str] | None = None) -> int:
     classify.add_argument("--file", type=Path, help="Texto UTF-8 de hasta 64 KiB. Sin archivo, muestra el estado.")
     run = commands.add_parser("run", help="Analiza evidencia local e imprime el reporte Markdown.")
     run.add_argument("--profile", choices=("lite", "full"))
+    run.add_argument("--mode", choices=("local", "hybrid", "cloud"))
+    run.add_argument("--confirm-public", action="store_true",
+                     help="Autoriza hasta siete envíos a DeepSeek de un archivo de notas públicas.")
     run.add_argument("--skills", nargs="?", const="text", choices=("text", "json"),
                      help="Añade resultados al informe o emite solo JSON con --skills json.")
     run.add_argument("--scenario", choices=tuple(SCENARIOS), default="SovereignSec AI")
@@ -207,7 +210,13 @@ def main(argv: list[str] | None = None) -> int:
             print("SovereignSec AI v2.0")
             print(f"Perfil {profile.name} · {profile.execution_mode} · concurrencia {profile.max_concurrent_agents}")
             print("Grafo compilado y memoria local accesible.")
-            if runtime.llm is None:
+            from src.intelligence.llm.routing import mode_for
+            from src.runtime.profile_manager import load_environment
+
+            settings = load_environment()
+            if mode_for(settings) == "cloud" and settings.get("LLM_PROVIDER") in ("ollama", "deepseek"):
+                print("Modo nube. Solo se envían notas autorizadas. Comprueba DeepSeek con public-llm --provider deepseek --check.")
+            elif runtime.llm is None:
                 print("Proveedor LLM sin configuración válida.")
             else:
                 print("Cliente LLM configurado. La prueba de conexión se realiza durante la corrida.")
@@ -229,7 +238,26 @@ def main(argv: list[str] | None = None) -> int:
         elif options.kind is not None:
             parser.error("--kind requiere --evidence-file.")
 
-        state = run_workflow(options.scope or scenario.target_scope, evidence, profile=profile.name)
+        if options.confirm_public and (not options.evidence_file or options.kind != "notes"
+                                       or suffix not in (".txt", ".md") or evidence.kind != "notes"):
+            parser.error("Usa --confirm-public solo con --kind notes y un archivo .txt o .md.")
+        if options.mode or options.confirm_public:
+            from src.intelligence.llm.routing import mode_for, select_mode
+            from src.runtime.profile_manager import load_environment
+
+            mode = options.mode or mode_for(load_environment())
+            if mode == "cloud" and not options.confirm_public:
+                parser.error("Para DeepSeek se requieren notas públicas y --confirm-public.")
+            with select_mode(mode):
+                scope = options.scope or ("Revisión documental" if options.kind == "notes" else scenario.target_scope)
+                state = run_workflow(scope, evidence, profile=profile.name,
+                                     public_notes=options.confirm_public, document_analysis=options.kind == "notes")
+            if options.confirm_public and state["contains_sensitive_data"]:
+                print("AegisDoc bloqueó el envío externo.", file=sys.stderr)
+            if state["errors"]:
+                print("Inferencia incompleta. Revisa la configuración del proveedor.", file=sys.stderr)
+        else:
+            state = run_workflow(options.scope or scenario.target_scope, evidence, profile=profile.name)
         results = skill_report(state["artifacts"], state["profile"]) if options.skills else None
         if results and options.skills == "json":
             print(results.model_dump_json(indent=2))

@@ -14,6 +14,7 @@ from src.runtime.profile_manager import load_profile
 from src.services.session_service import SessionService, serialize_state as _serialize_state
 from src.state.security_state import Finding, ProfileType, SecurityState, merge_findings
 from src.ui.skill_results import show_local_results, show_imported_results
+from src.ui.inference import document_workflow
 from src.ui.design import page_intro, panel_title
 
 
@@ -102,6 +103,7 @@ def show_grc(profile_name: ProfileType) -> None:
         "Consolida descubrimientos de todas las áreas, define prioridades y cumplimiento, genera el informe y conversa sobre los hallazgos.",
     )
 
+    document_workflow(profile_name)
     aegis_guard = AegisDoc()
     sessions, active_id = _ensure_sessions(aegis_guard)
     session = sessions[active_id]

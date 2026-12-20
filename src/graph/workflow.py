@@ -1,6 +1,6 @@
 """Grafo de análisis pasivo y consolidación de informes para ambos perfiles."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PureWindowsPath
 from typing import Literal, cast
 from uuid import uuid4
@@ -19,10 +19,12 @@ from src.agents.report_agent import run_report
 from src.core import BaseAgent
 from src.graph.nodes import parallel_node
 from src.graph.reducers import join_nodes
+from src.intelligence.llm.routing import DocumentRoute, mode_for
+from src.services.public_llm import MAX_CHARS, public_client
 from src.intelligence.rag import retrieve_controls
 from src.observability.tracing import observe
 from src.runtime.dependencies import AgentRuntime, create_runtime
-from src.runtime.profile_manager import load_profile
+from src.runtime.profile_manager import load_environment, load_profile
 from src.state.security_state import ProfileType, SecurityState
 from src.tools.pcap_ingestor import CAPTURE_SUFFIXES
 
@@ -143,6 +145,8 @@ def run_workflow(
     *,
     profile: ProfileType | None = None,
     runtime: AgentRuntime | None = None,
+    public_notes: bool = False,
+    document_analysis: bool = False,
 ) -> SecurityState:
     """Ejecuta una auditoría local y devuelve únicamente el estado público del grafo."""
     if not target_scope.strip() or not evidence.text.strip():
@@ -153,6 +157,23 @@ def run_workflow(
         runtime = create_runtime(load_profile(profile))
     elif profile is not None and runtime.profile.name != profile:
         raise ValueError("El perfil solicitado debe coincidir con el perfil del runtime.")
+
+    if public_notes or document_analysis:
+        if evidence.kind != "notes" or len(evidence.text) > MAX_CHARS:
+            raise ValueError("Solo se admiten notas públicas de hasta 6000 caracteres.")
+        settings = load_environment()
+        mode = mode_for(settings)
+        if mode != "local" and public_notes:
+            checked = runtime.aegisdoc.sanitize(evidence.text, sensitivity="public")
+            if not checked.contains_sensitive_data:
+                _, _, client = public_client("deepseek", profile=runtime.profile.name, environ=settings)
+                runtime = replace(runtime, llm=None,
+                                  document_route=DocumentRoute(client, checked.sanitized_context, "deepseek"))
+        if mode == "cloud":
+            runtime = replace(runtime, llm=None)
+        if runtime.document_route is None and mode != "cloud" and runtime.llm is not None:
+            clean = runtime.aegisdoc.sanitize(evidence.text, sensitivity="internal")
+            runtime = replace(runtime, document_route=DocumentRoute(runtime.llm, clean.sanitized_context, "ollama"))
 
     with observe("workflow", runtime.profile.name) as outcome, tracing_context(enabled=False):
         scope = runtime.aegisdoc.sanitize(target_scope, sensitivity="public")

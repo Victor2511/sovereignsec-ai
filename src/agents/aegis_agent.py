@@ -260,6 +260,7 @@ def run_aegis_agent(
         ensure_ascii=False,
     )
 
+    runtime.analyze_document("aegis", has_sensitive, artifacts, errors)
     return {
         **state,
         "sanitized_context": final_context,

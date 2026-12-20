@@ -27,7 +27,8 @@ from src.ui.design import masthead, page_intro, panel_title, profile_details
 from src.ui.dfir import show_dfir_case
 from src.ui.grc import show_grc
 from src.ui.red_team import show_red_team
-from src.ui.public_llm import show_public_llm
+from src.ui.inference import global_selector
+from src.intelligence.llm.routing import select_mode
 
 _AEGISDOC_EXTENSIONS = [
     "pdf",
@@ -387,15 +388,19 @@ def _show_aegisdoc_panel() -> str:
 
 def main() -> None:
     st.set_page_config(page_title="SovereignSec AI", page_icon=":material/shield:", layout="wide")
+    with select_mode(global_selector()):
+        _workspace()
+
+
+def _workspace():
     masthead()
-    aegis_tab, dfir_tab, red_tab, ai_safety_tab, grc_tab, public_tab = st.tabs(
+    aegis_tab, dfir_tab, red_tab, ai_safety_tab, grc_tab = st.tabs(
         (
             ":material/verified_user: AegisDoc",
             ":material/shield: Blue Team",
             ":material/radar: Red Team",
             ":material/psychology: AI Safety",
             ":material/rule: GRC Líder",
-            ":material/forum: Consulta pública",
         ),
         key="workspace",
     )
@@ -407,7 +412,6 @@ def main() -> None:
         (red_tab, show_red_team, ()),
         (ai_safety_tab, show_ai_safety, (active_profile,)),
         (grc_tab, show_grc, (active_profile,)),
-        (public_tab, show_public_llm, (active_profile,)),
     ):
         with tab:
             try:
