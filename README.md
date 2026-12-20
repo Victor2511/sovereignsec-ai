@@ -4,7 +4,7 @@ Plataforma de análisis ofensivo, defensivo y gobernanza de seguridad con siete 
 
 **Estado del MVP** · En desarrollo activo. El autor confirmó el funcionamiento en **Canaima Linux con DeepSeek**. La [validación de Linux](docs/fase-35-linux.md) recoge las pruebas en Debian bajo WSL. La automatización de Windows y Ubuntu está en [GitHub Actions](.github/workflows/). La prueba funcional de Canaima cubre esa combinación concreta de sistema y proveedor.
 
-[Instalación](#instalación) · [Configuración](#configuración) · [Primera prueba](#primera-prueba) · [Arquitectura](#arquitectura) · [Agentes y skills](#agentes-y-skills) · [Datos y RAG](#datos-y-rag) · [Deep Learning](#deep-learning-experimental) · [Verificación](#verificación) · [Hoja de ruta](#hoja-de-ruta)
+[Instalación](#instalaci%C3%B3n) · [Configuración](#configuraci%C3%B3n) · [Primera prueba](#primera-prueba) · [Arquitectura](#arquitectura) · [Agentes y skills](#agentes-y-skills) · [Privacidad y proveedores](#privacidad-y-proveedores) · [Datos y RAG](#datos-y-rag) · [Deep Learning](#deep-learning-experimental) · [Verificación](#verificaci%C3%B3n) · [Hoja de ruta](#hoja-de-ruta) · [Licencia](#propiedad-intelectual-y-licencia)
 
 ## Instalación
 
@@ -13,7 +13,7 @@ Abre una terminal en la raíz de la copia autorizada del repositorio, donde est�
 ### Qué se instala
 
 | Archivo | Función |
-|---|---|
+| --- | --- |
 | [pyproject.toml](pyproject.toml) | Declara las dependencias directas, la versión admitida de Python, el extra `dl` y las herramientas de desarrollo. |
 | [uv.lock](uv.lock) | Fija las versiones resueltas y sus dependencias transitivas. `uv sync --locked` lee el archivo y falla si necesita actualizarlo. Se versiona en Git y nunca se ejecuta como programa. |
 | [requirements.txt](requirements.txt) | Alternativa para instalar con pip. Sus rangos pueden resolver versiones diferentes al bloqueo de uv. |
@@ -76,7 +76,7 @@ Con pip utiliza los comandos directos de Python. El lanzador busca su propio ent
 Edita **`.env`** en la raíz. Las variables del proceso tienen prioridad. El selector global de Streamlit afecta a la sesión y `--mode` a una ejecución de CLI. Ninguno reescribe la plantilla.
 
 | Modo | Valor de `INFERENCE_MODE` | Uso |
-|---|---|---|
+| --- | --- | --- |
 | Ollama local | `local` | Inferencia en el servidor Ollama configurado. Para uso privado mantenlo en el equipo y deja `ALLOW_EXTERNAL_API=false`. |
 | DeepSeek | `cloud` | API externa para contenido autorizado. Requiere red, clave y saldo. |
 | Híbrido | `hybrid` | Ollama para el trabajo privado y DeepSeek para consultas públicas autorizadas. Prepara ambos proveedores. |
@@ -112,7 +112,7 @@ OLLAMA_MODEL_LITE=qwen2.5-coder:1.5b
 Con Ollama instalado y su servicio iniciado, comprueba `ollama list`. Si falta el modelo del ejemplo, descárgalo con `ollama pull qwen2.5-coder:1.5b`. Ajusta `OLLAMA_MODEL_FULL` y `OLLAMA_MODEL_LITE` a los nombres instalados. Dentro de una máquina virtual, `localhost` apunta al invitado. Reinicia Streamlit después de editar el entorno.
 
 | [Perfil](config/profiles.yaml) | Agentes simultáneos | Presupuesto de contexto | Controles recuperados | Clasificadores profundos |
-|---|---:|---:|---:|---|
+| --- | ---: | ---: | ---: | --- |
 | `lite` | 1 | 4096 | hasta 3 | Deshabilitados por perfil |
 | `full` | hasta 3 | 16 384 | hasta 6 | Sujetos a configuración y pesos |
 
@@ -221,12 +221,12 @@ Streamlit presenta **cinco pestañas** para AegisDoc, Blue Team, Red Team, AI Sa
 Una *skill* es una operación acotada con entradas y salidas validadas. La asignación de [agents.yaml](config/agents.yaml) y los permisos de [skills.yaml](config/skills.yaml) determinan qué puede ejecutar cada agente. El catálogo tiene **16 skills únicas**, nueve habilitadas y siete opcionales. Las dos compartidas se cuentan una sola vez.
 
 | Agente | Responsabilidad y resultado | Skills de base | Opcionales |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | AegisDoc | Identifica y oculta datos sensibles, resume las categorías detectadas. | `aegis.redaction_summary` | — |
 | Blue Team | Ordena registros y vincula observaciones con su fuente. | `blue_team.evidence_timeline` | `blue_team.log_anomaly_score` |
-| Red Team | Revisa la calidad y los campos de informes existentes. | `red_team.report_validation` | `red_team.report_quality_dl` |
+| Red Team | Copiloto de seguridad ofensiva y pentesting autorizado: analiza salidas técnicas (Nmap, XML, BloodHound, NXC, capturas y logs), propone hipótesis, rutas de ataque y mitigaciones, y valida la calidad de informes existentes. | `red_team.report_validation` | `red_team.report_quality_dl` |
 | Cloud Sec | Relaciona evidencias de configuración con controles defensivos. | `cloud_sec.control_mapping` | — |
-| AI Safety | Clasifica riesgos de contenido y resume severidad. | `ai_safety.risk_classification` | `ai_safety.risk_dl` |
+| AI Safety | Evalúa y clasifica riesgos de seguridad en IA y LLMs (inyección de prompts, *jailbreaks*, exposición de datos y controles alineados con OWASP LLM / ISO 42001), resumiendo severidad y hallazgos. | `ai_safety.risk_classification` | `ai_safety.risk_dl` |
 | GRC Líder | Consolida hallazgos y marca controles sin evidencia registrada. | `grc.evidence_coverage`, `shared.word_count`, `shared.summarize` | `grc.evidence_mapping`, `grc.control_gap_semantic` |
 | Report | Redacta el informe y avisa de referencias vacías o duplicadas. | `report.validate_references`, `shared.word_count`, `shared.summarize` | `report.semantic_consistency`, `report.citation_grounding` |
 
@@ -234,10 +234,10 @@ Una *skill* es una operación acotada con entradas y salidas validadas. La asign
 
 ### Trabajo con casos
 
-- **Blue Team** reúne capturas PCAP/PCAPNG, exportaciones de Volatility 3 y observaciones de memoria. El modo Campo devuelve valores literales con fuentes. Informe forense organiza cronología, correlaciones y remediación. Automático adapta el formato a la pregunta. La disponibilidad de TShark, símbolos y herramientas de memoria afecta al detalle. Consulta `python -m src.main dfir --help`. El entorno opcional de Kali en WSL es específico de Windows y puede mantenerse desactivado con `DFIR_WSL_AUTO_INSTALL=0`.
-- **Red Team** permite revisar informes y exportaciones ya obtenidas, contrastar discrepancias y conservar la procedencia de cada observación. Al cambiar las entradas, revisa de nuevo el contexto del caso.
-- **AI Safety** separa el resultado de reglas de la valoración experimental. Comprueba las etiquetas y la evidencia original antes de adoptar una decisión.
-- **GRC Líder** permite trabajar con escenarios o notas, filtrar hallazgos y descargar el informe. Revisa el alcance, la cobertura y los errores antes de compartirlo.
+* **Blue Team** reúne capturas PCAP/PCAPNG, exportaciones de Volatility 3 y observaciones de memoria. El modo Campo devuelve valores literales con fuentes. Informe forense organiza cronología, correlaciones y remediación. Automático adapta el formato a la pregunta. La disponibilidad de TShark, símbolos y herramientas de memoria afecta al detalle. Consulta `python -m src.main dfir --help`. El entorno opcional de Kali en WSL es específico de Windows y puede mantenerse desactivado con `DFIR_WSL_AUTO_INSTALL=0`.
+* **Red Team** actúa como copiloto para pruebas ofensivas en **alcances autorizados** (`Alcance autorizado` y `Activo objetivo`). Permite adjuntar capturas, salidas `.nmap`, `.xml`, BloodHound `.json`, registros y notas para separar lo observado de las hipótesis a verificar, explorar rutas de ataque, comandos de reconocimiento/enumeración, manejo de shells y mitigación, además de contrastar y validar informes existentes conservando la procedencia de cada observación.
+* **AI Safety** evalúa riesgos de seguridad en sistemas de IA y modelos de lenguaje (como inyección de prompts, *jailbreaks* o fugas de contexto), separando el resultado determinista por reglas de la valoración experimental del modelo. Comprueba las etiquetas, la severidad y la evidencia original antes de adoptar una decisión.
+* **GRC Líder** permite trabajar con escenarios o notas, filtrar hallazgos, mapear brechas contra controles y descargar el informe. Revisa el alcance, la cobertura y los errores antes de compartirlo.
 
 ## Privacidad y proveedores
 
@@ -254,7 +254,7 @@ flowchart LR
     E --> R
 ```
 
-El diagrama describe las consultas al LLM. El saneamiento aplica patrones y puede omitir información sensible por contexto. **Revisa el texto antes del envío.** Mantén en local los expedientes privados, datos personales, credenciales, volcados, capturas e historiales. Conserva `RED_TEAM_ALLOW_PRIVATE_IPS=false`. No publiques `.env`, registros de sesión ni capturas de pantalla con claves. La API procesa fuera del equipo el contenido que se le envía.
+El diagrama describe las consultas al LLM. El saneamiento aplica patrones y puede omitir información sensible por contexto. **Revisa el texto antes del envío.** Mantén en local los expedientes privados, datos personales, credenciales, volcados, capturas e historiales. Conserva `RED_TEAM_ALLOW_PRIVATE_IPS=false` por defecto al consultar APIs externas; cámbialo a `true` únicamente en entornos de laboratorio autorizados (preferiblemente con Ollama local) cuando necesites conservar IPs privadas sin redactar en comandos y salidas técnicas. No publiques `.env`, registros de sesión ni capturas de pantalla con claves. La API procesa fuera del equipo el contenido que se le envía.
 
 Para revisar el filtro sin llamar a ningún proveedor, usa el intérprete del entorno.
 
@@ -272,7 +272,7 @@ Más detalles en [proveedores de inferencia](docs/ollama-deepseek.md) y [chat po
 **ChromaDB** funciona como base vectorial persistente dentro del proyecto. No requiere iniciar un servidor SQL. El catálogo inicial contiene 14 resúmenes de controles seleccionados de ISO/IEC 27001, ISO/IEC 42001, NIST CSF 2.0 y referencias OWASP. Para una auditoría formal consulta las publicaciones originales. El catálogo se puede cargar repetidamente sin duplicar controles.
 
 | Almacenamiento | Contenido y uso |
-|---|---|
+| --- | --- |
 | `data/chroma_db/` | Directorio predeterminado de Chroma, configurable con `CHROMA_PERSIST_DIR`. |
 | `semantic_grc` | Controles y documentos para recuperar contexto. |
 | `episodic_findings` | Hallazgos que se indexan explícitamente. |
@@ -318,7 +318,7 @@ En la [comparativa de RAG](docs/fase-26-rag-e5.md) la fusión acertó la primera
 Los pilotos son ayudas para revisión humana. El LLM genera texto, E5 representa textos mediante vectores y los clasificadores o detectores resuelven tareas específicas. Elegir DeepSeek no descarga modelos locales ni habilita estas skills. Revisa [models.yaml](config/models.yaml), el perfil, los permisos de cada skill y la presencia de artefactos antes de interpretar las salidas.
 
 | Experimento | Qué se midió | Resultado registrado |
-|---|---|---|
+| --- | --- | --- |
 | [Clasificación documental](docs/fase-24-documentos-reales.md) | Generalización de v3 y variantes con documentos externos | 5/12 aciertos para el piloto equilibrado frente a 3/12 para v3. |
 | [Corpus multilingüe](docs/fase-25-corpus-multilingue.md) | 200 documentos reales y evaluación independiente con E5 | 24/32 en español y 51/56 en inglés. |
 | [GRC y Report](docs/fase-26-1-semantica-grc-report.md) | Correspondencia entre evidencia y control, brechas, coherencia y respaldo de citas | Cuatro comprobaciones opcionales con E5. |
@@ -371,7 +371,7 @@ Comprueba volumen de ejecuciones, fallos, uso del mecanismo de respaldo y latenc
 ### Problemas frecuentes
 
 | Síntoma | Comprobación |
-|---|---|
+| --- | --- |
 | `uv sync --locked` falla | Verifica que `pyproject.toml` y `uv.lock` pertenezcan al mismo commit. Con `--no-build` se requieren paquetes binarios compatibles con la plataforma. |
 | Falta un módulo | Comprueba `python -c "import sys; print(sys.executable)"` y usa el intérprete del entorno correcto. |
 | Streamlit abre en el sistema equivocado | Abre la URL en el mismo equipo o invitado donde se inició el proceso. Si el puerto está ocupado, usa `--server.port 8502` en la ejecución directa. |
@@ -384,7 +384,6 @@ Comprueba volumen de ejecuciones, fallos, uso del mecanismo de respaldo y latenc
 ## Documentación técnica por fase
 
 El [directorio de documentación](docs/) reúne las decisiones de arquitectura y los resultados históricos. Los siguientes enlaces permiten reproducir entregas concretas. Sus cifras y configuraciones corresponden a cada fase.
-
 
 Consulta el [catálogo de skills de la fase 11](docs/fase-11-catalogo-skills.md) con `python -m src.skills`. El comando muestra las implementaciones registradas, las asignaciones y los permisos efectivos por agente y perfil sin ejecutar las skills.
 
@@ -441,18 +440,15 @@ La [fase 35](docs/fase-35-linux.md) documenta el lanzador Linux y la validación
 Próximas líneas de trabajo propuestas, sujetas a validación y priorización.
 
 | Prioridad | Trabajo previsto | Cómo comprobar el avance |
-|---|---|---|
-| 1. Canaima Linux | Formalizar la prueba funcional con una matriz de versiones, recursos y proveedores. Incluir instalación limpia, reinicio y persistencia en máquina virtual y equipo físico. | Publicar resultados reproducibles, duración, consumo de RAM y omisiones por plataforma. |
-| 2. Instalación y soberanía | Preparar una distribución local con dependencias verificadas, modelos autorizados y guía de operación sin conexión. | Repetir una demostración sin red después del aprovisionamiento. |
-| 3. Privacidad y trazabilidad | Ampliar pruebas de redacción y de selección de destino en chats y flujos documentales. Documentar retención y eliminación de datos locales. | Verificar con datos ficticios los rechazos, las confirmaciones y el proveedor efectivo. |
-| 4. RAG y calidad documental | Ampliar fuentes autorizadas en español, casos sin respuesta y conjuntos de prueba independientes. | Comparar cobertura, precisión de citas, latencia y consumo con la línea base en ambos perfiles. |
-| 5. Modelos especializados | Calibrar los pilotos con muestras representativas y ampliar la evaluación de AegisDoc y Cloud Sec. | Publicar falsos positivos, sensibilidad, abstenciones y criterios de activación por tarea antes de cambiar los valores predeterminados. |
+| --- | --- | --- |
+| 1\. Canaima Linux | Formalizar la prueba funcional con una matriz de versiones, recursos y proveedores. Incluir instalación limpia, reinicio y persistencia en máquina virtual y equipo físico. | Publicar resultados reproducibles, duración, consumo de RAM y omisiones por plataforma. |
+| 2\. Instalación y soberanía | Preparar una distribución local con dependencias verificadas, modelos autorizados y guía de operación sin conexión. | Repetir una demostración sin red después del aprovisionamiento. |
+| 3\. Privacidad y trazabilidad | Ampliar pruebas de redacción y de selección de destino en chats y flujos documentales. Documentar retención y eliminación de datos locales. | Verificar con datos ficticios los rechazos, las confirmaciones y el proveedor efectivo. |
+| 4\. RAG y calidad documental | Ampliar fuentes autorizadas en español, casos sin respuesta y conjuntos de prueba independientes. | Comparar cobertura, precisión de citas, latencia y consumo con la línea base en ambos perfiles. |
+| 5\. Modelos especializados | Calibrar los pilotos con muestras representativas y ampliar la evaluación de AegisDoc y Cloud Sec. | Publicar falsos positivos, sensibilidad, abstenciones y criterios de activación por tarea antes de cambiar los valores predeterminados. |
 
 ## Propiedad Intelectual y Licencia
 
 Copyright (c) 2026 Victor Gabriel Rojas Garcia. Todos los derechos reservados.
 
-**SovereignSec AI** es software propietario. Este repositorio se comparte
-únicamente con fines de evaluación técnica y demostración. No se autoriza su
-uso comercial, copia ni redistribución sin permiso escrito del autor. Consulta
-el archivo [LICENSE](LICENSE) para más detalles.
+**SovereignSec AI** es software propietario. Este repositorio se comparte únicamente con fines de evaluación técnica y demostración. No se autoriza su uso comercial, copia ni redistribución sin permiso escrito del autor. Consulta el archivo [LICENSE](LICENSE) para más detalles.
