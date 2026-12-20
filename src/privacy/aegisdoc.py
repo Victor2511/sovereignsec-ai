@@ -39,6 +39,21 @@ _PATTERNS = {
     "cedula_ve": re.compile(r"\b[VE][ -]*[0-9]{6,9}\b|\b[VE][ -]*[0-9]{1,3}(?:\.[0-9]{3}){2}\b", re.IGNORECASE),
 }
 
+_IPV4_ANY_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_IPV6_ANY_RE = re.compile(r"\b(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}\b", re.IGNORECASE)
+
+_FRAMEWORK_CODE_RE = re.compile(
+    r"\b(?:"
+    r"NIST(?:\s+CSF(?:\s+2\.0)?)?|"
+    r"ISO(?:/IEC)?\s*\d+(?::\d{4})?|"
+    r"OWASP(?:\s+LLM(?:\s+Top\s+10)?)?(?:\s*:\s*\d{4})?|"
+    r"LLM\d{2}(?::\d{4})?|"
+    r"(?:GV|ID|PR|DE|RS|RC)\.[A-Z]{2}-\d{2}|"
+    r"A\.\d+(?:\.\d+){1,3}"
+    r")\b",
+    re.IGNORECASE,
+)
+
 _PHONE_RE = re.compile(
     r"(?<!\w)(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)\d{3,4}[\s.-]?\d{3,4}(?!\w)"
 )
@@ -83,8 +98,13 @@ _ORG_STOPWORDS = {
     "LOCAL COMERCIAL",
     "OWASP",
     "OWASP LLM",
+    "OWASP LLM TOP 10",
     "NIST",
     "NIST CSF",
+    "NIST CSF 2.0",
+    "ISO",
+    "ISO IEC",
+    "ISO/IEC",
     "OBSERVADO",
     "HIPÓTESIS",
     "KILL CHAIN",
@@ -96,7 +116,14 @@ _ORG_STOPWORDS = {
 
 _PRIVATE_NETWORKS = tuple(
     IPv4Network(network)
-    for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10")
+    for network in (
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "100.64.0.0/10",
+    )
 )
 _IPV6_CANDIDATE = re.compile(r"(?<![\w:.])[0-9a-f:.]{2,45}(?![\w:.])", re.IGNORECASE)
 _IPV6_UNIQUE_LOCAL = IPv6Network("fc00::/7")
@@ -113,7 +140,34 @@ def _is_internal_ipv6(value: str) -> bool:
     return address.is_link_local or address.is_loopback or address in _IPV6_UNIQUE_LOCAL
 
 
+def _overlaps_ip_token(text: str, start: int, end: int) -> bool:
+    window_start = max(0, start - 16)
+    window_end = min(len(text), end + 16)
+    window = text[window_start:window_end]
+    for pattern in (_IPV4_ANY_RE, _IPV6_ANY_RE):
+        for match in pattern.finditer(window):
+            m_start = window_start + match.start()
+            m_end = window_start + match.end()
+            if start < m_end and end > m_start:
+                return True
+    return False
+
+
+def _overlaps_framework_code(text: str, start: int, end: int) -> bool:
+    window_start = max(0, start - 24)
+    window_end = min(len(text), end + 24)
+    window = text[window_start:window_end]
+    for match in _FRAMEWORK_CODE_RE.finditer(window):
+        m_start = window_start + match.start()
+        m_end = window_start + match.end()
+        if start < m_end and end > m_start:
+            return True
+    return False
+
+
 def _looks_like_phone(candidate: str, full_text: str = "", start: int = 0) -> bool:
+    if "." in candidate or ":" in candidate:
+        return False
     digits = re.sub(r"\D", "", candidate)
     if len(digits) < 7 or len(digits) > 15:
         return False
@@ -122,7 +176,10 @@ def _looks_like_phone(candidate: str, full_text: str = "", start: int = 0) -> bo
     if re.fullmatch(r"(?:19|20)\d{2}-\d{4,8}", candidate.strip()):
         return False
     if full_text:
-        prefix = full_text[max(0, start - 32):start]
+        end = start + len(candidate)
+        if _overlaps_ip_token(full_text, start, end):
+            return False
+        prefix = full_text[max(0, start - 32) : start]
         if _CASE_PREFIX_RE.search(prefix):
             return False
     return True
@@ -234,6 +291,8 @@ class AegisDoc:
 
         if redact_phones:
             for match in _PHONE_RE.finditer(text):
+                if _overlaps_ip_token(text, match.start(), match.end()):
+                    continue
                 if _looks_like_phone(match.group(), text, match.start()):
                     matches.append((match.start(), match.end(), "phone"))
 
@@ -246,15 +305,20 @@ class AegisDoc:
         if redact_names:
             for match in _TITLED_NAME_RE.finditer(text):
                 name_group = match.group(1)
-                if name_group and name_group.upper() not in _ORG_STOPWORDS:
-                    start, end = match.start(1), match.end(1)
-                    if self._should_redact_entity(name_group, text, start, end):
-                        matches.append((start, end, "person_name"))
+                start, end = match.start(1), match.end(1)
+                if (
+                    name_group
+                    and name_group.upper() not in _ORG_STOPWORDS
+                    and not _overlaps_framework_code(text, start, end)
+                    and self._should_redact_entity(name_group, text, start, end)
+                ):
+                    matches.append((start, end, "person_name"))
 
             for match in _ALLCAPS_NAME_RE.finditer(text):
                 full_match = match.group(0).strip()
                 upper_match = full_match.upper()
-                tail = text[match.end(0) : match.end(0) + 12].lstrip().upper()
+                start, end = match.start(0), match.end(0)
+                tail = text[end : end + 12].lstrip().upper()
                 if re.fullmatch(r"HTTP (?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT)", full_match) and re.match(
                     r"/ [1-5][0-9]{2}\b", tail
                 ):
@@ -263,13 +327,13 @@ class AegisDoc:
                     upper_match in _ORG_STOPWORDS
                     or upper_match.startswith("PODER ")
                     or tail.startswith("JUDICIAL")
+                    or _overlaps_framework_code(text, start, end)
                     or any(
                         stop in upper_match
                         for stop in ("CIRCUNSCRIPCIÓN", "TRIBUNAL", "REPÚBLICA", "MUNICIPIO")
                     )
                 ):
                     continue
-                start, end = match.start(0), match.end(0)
                 if self._should_redact_entity(full_match, text, start, end):
                     matches.append((start, end, "person_name"))
 

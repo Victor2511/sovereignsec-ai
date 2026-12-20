@@ -16,10 +16,13 @@ from src.agents.blue_team_case import (
     memory_plugins_for_question,
     render_case_report,
 )
-from src.privacy.aegisdoc import AegisDoc
 from src.intelligence.llm import LLMClient
-from src.intelligence.llm.routing import private_settings
+from src.intelligence.llm.routing import mode_for, private_settings
+from src.memory.session_store import SessionConflict
+from src.privacy.aegisdoc import AegisDoc
 from src.runtime.profile_manager import load_environment, load_profile
+from src.services.blue_team.history import hydrate_answer as _hydrate_answer, serialize_answer as _serialize_answer
+from src.services.session_service import SessionService
 from src.tools.capture_forensics import analyze_capture
 from src.tools.dfir_evidence import EvidenceBuilder, clean_text
 from src.tools.dfir_native import tool_inventory
@@ -38,9 +41,6 @@ from src.tools.pcap_ingestor import ForensicInputError, MAX_EVIDENCE_BYTES
 from src.tools.reverse_exports import MAX_REVERSE_EXPORT_BYTES, REVERSE_TOOLS
 from src.tools.sample_forensics import MAX_YARA_BYTES, analyze_sample
 from src.tools.sample_intelligence import sample_hash_inventory
-from src.memory.session_store import SessionConflict
-from src.services.blue_team.history import hydrate_answer as _hydrate_answer, serialize_answer as _serialize_answer
-from src.services.session_service import SessionService
 from src.ui.design import page_intro, panel_title
 
 _CASE_KEYS = ("dfir_sources", "dfir_disk", "dfir_upload", "dfir_memory_attempts")
@@ -64,7 +64,6 @@ def _new_blue_session(title: str = "Caso forense #1", mode: str = "auto") -> dic
 
 
 def _write_blue_sessions(sessions: dict[str, dict]) -> None:
-    # Los callbacks de Streamlit corren antes del manejador de errores de app.py.
     try:
         SessionService("blue_team").save_recent(sessions)
     except SessionConflict as exc:
@@ -127,7 +126,6 @@ def _ensure_blue_sessions_state() -> tuple[dict[str, dict], str]:
 
 
 def _switch_blue_chat(target_id: object, *, discard: bool = False) -> None:
-    # Mantiene la evidencia solo en memoria de sesión; nunca serializa volcados ni bytes al JSON.
     sessions, current_active = _ensure_blue_sessions_state()
     next_id = _resolve_session_id(sessions, target_id, current_active)
 
@@ -218,6 +216,23 @@ def _local_root():
     raise ForensicInputError("Para abrir rutas locales, inicia Streamlit en 127.0.0.1 o configura DFIR_LOCAL_ROOT.")
 
 
+def _resolve_blue_llm(profile, env_settings: dict[str, str]):
+    selected_mode = str(st.session_state.get("dfir_mode_selector") or st.session_state.get("inference_mode") or mode_for(env_settings)).lower()
+    has_key = bool(env_settings.get("DEEPSEEK_API_KEY", "").strip())
+    allow_ext = env_settings.get("ALLOW_EXTERNAL_API", "false").strip().lower() == "true"
+
+    if selected_mode == "cloud" and has_key:
+        cloud_settings = {**env_settings, "LLM_PROVIDER": "deepseek", "ALLOW_EXTERNAL_API": "true"}
+        return LLMClient(load_profile(profile, environ=cloud_settings), environ=cloud_settings, timeout=60)
+
+    settings = private_settings(env_settings)
+    if settings is None:
+        return None
+    if allow_ext and env_settings.get("LLM_PROVIDER") == "deepseek" and has_key:
+        settings = {**settings, "ALLOW_EXTERNAL_API": "true"}
+    return LLMClient(load_profile(profile, environ=settings), environ=settings, timeout=60)
+
+
 def _run_memory_plugins(case, plugins):
     dump = st.session_state.get("dfir_disk")
     uploaded = st.session_state.get("dfir_upload")
@@ -294,7 +309,7 @@ def show_dfir_case(profile=None) -> None:
                 reverse=True,
             )
         ]
-        s1, s2, s3 = st.columns([3, 1, 1])
+        s1, s2, s3 = st.columns([3, 1, 1], vertical_alignment="center")
         s1.selectbox(
             "Conversaciones Blue Team guardadas",
             options=ordered_ids,
@@ -306,14 +321,8 @@ def show_dfir_case(profile=None) -> None:
             key="dfir_session_selector",
             on_change=_select_blue_chat,
         )
-
-        with s2:
-            st.write("")
-            st.button("Nuevo chat", on_click=_create_new_blue_chat, key="dfir_new_chat", icon=":material/add:")
-
-        with s3:
-            st.write("")
-            st.button("Borrar chat", on_click=_delete_active_blue_chat, key="dfir_del_chat", icon=":material/delete:")
+        s2.button("Nuevo chat", on_click=_create_new_blue_chat, key="dfir_new_chat", icon=":material/add:", width="stretch")
+        s3.button("Borrar chat", on_click=_delete_active_blue_chat, key="dfir_del_chat", icon=":material/delete:", width="stretch")
 
     with st.container(key="blue_panel", border=True):
         with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
@@ -598,12 +607,8 @@ def show_dfir_case(profile=None) -> None:
                     status.write("Verificando plugins de memoria y evidencias del caso...")
                     case = _run_memory_plugins(case, memory_plugins_for_question(question, mode))
                     status.write("Correlacionando hallazgos y preparando respuesta...")
-                    settings = private_settings(load_environment())
-                    llm = (
-                        LLMClient(load_profile(profile, environ=settings), environ=settings, timeout=5)
-                        if case and settings is not None
-                        else None
-                    )
+                    env_settings = load_environment()
+                    llm = _resolve_blue_llm(profile, env_settings) if case else None
                     answer = answer_case(
                         case,
                         question,

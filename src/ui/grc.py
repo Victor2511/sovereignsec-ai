@@ -1,32 +1,60 @@
 """Vista del agente GRC líder: consolidación transversal, cumplimiento, reportes y chat."""
 
 from datetime import datetime
+import os
 from typing import Any
 from uuid import uuid4
 
 import streamlit as st
 
 from src.agents.grc_agent import run_grc
+from src.intelligence.llm import ExternalInferenceBlocked, LLMClient
+from src.intelligence.llm.routing import mode_for
 from src.memory.session_store import SessionRows
 from src.privacy.aegisdoc import AegisDoc
 from src.runtime.dependencies import AgentRuntime, create_runtime
-from src.runtime.profile_manager import load_profile
+from src.runtime.profile_manager import load_environment, load_profile
 from src.services.session_service import SessionService, serialize_state as _serialize_state
 from src.state.security_state import Finding, ProfileType, SecurityState, merge_findings
-from src.ui.skill_results import show_local_results, show_imported_results
-from src.ui.inference import document_workflow
 from src.ui.design import page_intro, panel_title
-
+from src.ui.inference import document_workflow
+from src.ui.skill_results import show_imported_results, show_local_results
 
 
 def _build_runtime(profile_name: ProfileType) -> AgentRuntime:
     return create_runtime(load_profile(profile_name))
 
 
+def _resolve_grc_llm(runtime: AgentRuntime) -> tuple[Any | None, str]:
+    settings = load_environment()
+    current_mode = str(
+        st.session_state.get("inference_mode")
+        or mode_for(settings)
+        or os.environ.get("INFERENCE_MODE")
+        or "local"
+    ).lower()
+    provider_env = str(settings.get("LLM_PROVIDER") or os.environ.get("LLM_PROVIDER") or "ollama").lower()
+
+    if current_mode in ("cloud", "hybrid") or provider_env == "deepseek":
+        env_deepseek = {
+            **settings,
+            "LLM_PROVIDER": "deepseek",
+            "ALLOW_EXTERNAL_API": "true",
+        }
+        try:
+            return LLMClient(runtime.profile, aegisdoc=runtime.aegisdoc, environ=env_deepseek), "deepseek"
+        except Exception:
+            return runtime.llm, "fallback"
+
+    if runtime.llm is not None:
+        provider = str(getattr(runtime.llm, "_provider", "") or "ollama").lower()
+        return runtime.llm, provider
+    return None, "none"
+
+
 def _collect_findings_from_session() -> list[Finding]:
     """Reúne hallazgos disponibles en sesión desde otras pestañas o ejecuciones previas."""
     collected: list[Finding] = []
-
     for key in ("ai_safety_last_result", "workflow_last_state", "grc_last_state"):
         st_obj = st.session_state.get(key)
         if isinstance(st_obj, dict):
@@ -75,7 +103,8 @@ def _answer_grc_question(question: str, state: SecurityState, runtime: AgentRunt
     ) or "- Sin hallazgos registrados aún."
     controls_brief = "\n".join(f"- {c[:240]}" for c in state["retrieved_controls"][:5]) or "- Sin controles recuperados."
 
-    if runtime.llm is None:
+    llm_client, provider = _resolve_grc_llm(runtime)
+    if llm_client is None:
         return (
             "Modo local sin LLM activo: revisa los hallazgos consolidados y prioriza primero los ítems de "
             "severidad crítica/alta alineados con ISO 27001, ISO 42001 y NIST CSF 2.0."
@@ -90,8 +119,11 @@ def _answer_grc_question(question: str, state: SecurityState, runtime: AgentRunt
         f"Consulta del usuario: {clean_q}"
     )
     try:
-        reply = runtime.llm.generate(prompt, sensitivity="confidential")
-        return runtime.aegisdoc.sanitize(reply, sensitivity="confidential").sanitized_context
+        sensitivity = "public" if provider == "deepseek" else "confidential"
+        reply = llm_client.generate(prompt, sensitivity=sensitivity)
+        return runtime.aegisdoc.sanitize(reply, sensitivity=sensitivity).sanitized_context
+    except ExternalInferenceBlocked as exc:
+        return f"Consulta GRC bloqueada por política de privacidad: {exc}"
     except Exception as exc:
         return f"No se pudo completar la respuesta conversacional de GRC: {exc}"
 
@@ -124,7 +156,7 @@ def show_grc(profile_name: ProfileType) -> None:
     }
     if session_findings and not base_state["findings"]:
         base_state = {**base_state, "findings": session_findings}
-    st.session_state["grc_last_state"] = base_state
+    st.session_state["grc_last_state"] = _serialize_state(base_state)
 
     main_col, side_col = st.columns([2.25, 1], gap="medium")
 
@@ -209,7 +241,7 @@ def show_grc(profile_name: ProfileType) -> None:
                     updated = run_grc(working_state, runtime, generate_report=True)
                 serialized = _serialize_state(updated)
                 session["last_result"] = serialized
-                st.session_state["grc_last_state"] = updated
+                st.session_state["grc_last_state"] = serialized
                 base_state = updated
                 SessionService("grc").save_conversations(sessions, active_id, aegis_guard)
             except Exception as exc:

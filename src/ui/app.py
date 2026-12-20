@@ -15,21 +15,20 @@ if not __package__:
         sys.path.insert(0, project_root)
 
 from src.agents.aegis_agent import run_aegis_agent
+from src.intelligence.llm.routing import select_mode
 from src.memory.session_store import SessionConflict, SessionStoreError
 from src.runtime.dependencies import create_runtime
 from src.runtime.profile_manager import load_profile
 from src.services import ocr
 from src.state.security_state import ProfileType, SecurityState
-from src.ui.privacy_summary import redaction_caption
 from src.ui.ai_safety import show_ai_safety
-from src.ui.skill_results import show_local_results
 from src.ui.design import masthead, page_intro, panel_title, profile_details
 from src.ui.dfir import show_dfir_case
 from src.ui.grc import show_grc
+from src.ui.inference import global_selector
+from src.ui.privacy_summary import redaction_caption
 from src.ui.red_team import show_red_team
-from src.ui.agent_chat import show_chat
-from src.ui.inference import document_workflow, global_selector
-from src.intelligence.llm.routing import select_mode
+from src.ui.skill_results import show_local_results
 
 _AEGISDOC_EXTENSIONS = [
     "pdf",
@@ -391,12 +390,11 @@ def main() -> None:
     st.set_page_config(page_title="SovereignSec AI", page_icon=":material/shield:", layout="wide")
     mode = global_selector()
     with select_mode(mode):
-        _workspace(mode)
+        _workspace()
 
 
-def _workspace(mode):
+def _workspace() -> None:
     masthead()
-    external = mode in ("cloud", "hybrid")
     aegis_tab, dfir_tab, red_tab, ai_safety_tab, grc_tab = st.tabs(
         (
             ":material/verified_user: AegisDoc",
@@ -412,8 +410,10 @@ def _workspace(mode):
     active_profile = cast(ProfileType, profile)
 
     for tab, view, args in (
+        (dfir_tab, show_dfir_case, (active_profile,)),
         (red_tab, show_red_team, ()),
         (ai_safety_tab, show_ai_safety, (active_profile,)),
+        (grc_tab, show_grc, (active_profile,)),
     ):
         with tab:
             try:
@@ -422,25 +422,6 @@ def _workspace(mode):
                 st.warning(str(exc))
             except SessionStoreError as exc:
                 st.error(f"{exc} Revisa el archivo de sesiones de esta pestaña antes de continuar.")
-
-    for tab, agent, view, args in (
-        (dfir_tab, "blue_team", show_dfir_case, (active_profile,)),
-        (grc_tab, "grc", show_grc, (active_profile,)),
-    ):
-        with tab:
-            if external and st.toggle("Conversar con DeepSeek", key=f"cloud_chat_{agent}"):
-                show_chat(agent, active_profile)
-                if not st.toggle("Mostrar herramientas y sesiones locales", key=f"tools_{agent}"):
-                    if agent == "grc":
-                        document_workflow(active_profile)
-                    continue
-            try:
-                view(*args)
-            except SessionConflict as exc:
-                st.warning(str(exc))
-            except SessionStoreError as exc:
-                st.error(f"{exc} Revisa el archivo de sesiones de esta pestaña antes de continuar.")
-
 
 
 if __name__ == "__main__":

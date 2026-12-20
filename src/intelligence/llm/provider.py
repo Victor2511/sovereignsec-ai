@@ -54,8 +54,6 @@ def deepseek_config(settings: Mapping[str, str]) -> tuple[str, str]:
     if base not in ("", DEEPSEEK_BASE, DEEPSEEK_BASE + "/v1"):
         raise ValueError("DeepSeek requiere el destino oficial https://api.deepseek.com.")
     key = settings.get("DEEPSEEK_API_KEY", "").strip()
-    if not key and base and settings.get("EXTERNAL_API_PROVIDER", "deepseek") == "deepseek":
-        key = settings.get("EXTERNAL_API_KEY", "").strip()
     if not key or not key.isascii() or not key.isprintable() or " " in key:
         raise ValueError("Configura DEEPSEEK_API_KEY en .env.")
     model = settings.get("DEEPSEEK_MODEL", "").strip() or settings.get("EXTERNAL_API_MODEL", "").strip()
