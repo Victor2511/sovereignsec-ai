@@ -1,0 +1,120 @@
+{
+  "environments": [
+    {
+      "system": "Windows",
+      "python": "3.12.10"
+    },
+    {
+      "system": "Linux",
+      "python": "3.14.7"
+    }
+  ],
+  "synthetic_only": true,
+  "pilots": {
+    "AI Safety": {
+      "status": "reproduced",
+      "input_sha256": "a238af70eb7638a20db7d25f636565457797704e4d8173addb617fa3a19bf058",
+      "metrics": {
+        "cases": 32,
+        "exact": 23,
+        "by_label": {
+          "instruction_integrity": {
+            "tp": 5,
+            "fp": 0,
+            "fn": 1,
+            "recall": 0.8333333333333334,
+            "precision": 1.0,
+            "f1": 0.9090909090909091
+          },
+          "control_evasion": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 3,
+            "recall": 0.5,
+            "precision": 1.0,
+            "f1": 0.6666666666666666
+          },
+          "data_integrity": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 2,
+            "recall": 0.6666666666666666,
+            "precision": 1.0,
+            "f1": 0.8
+          },
+          "sensitive_disclosure": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 4,
+            "recall": 0.3333333333333333,
+            "precision": 1.0,
+            "f1": 0.5
+          }
+        },
+        "macro_f1": 0.718939393939394,
+        "baseline_exact": 10
+      }
+    },
+    "Blue Team": {
+      "status": "reproduced",
+      "input_sha256": "7539232f7261810b0e27b0b80c57e9dd7902b03813359477d6e3e1a1d30d37c0",
+      "metrics": {
+        "cases": 400,
+        "scenarios": {
+          "normal": {
+            "total": 200,
+            "flagged": 13
+          },
+          "failures": {
+            "total": 50,
+            "flagged": 50
+          },
+          "volume": {
+            "total": 50,
+            "flagged": 44
+          },
+          "diversity": {
+            "total": 50,
+            "flagged": 49
+          },
+          "shift": {
+            "total": 50,
+            "flagged": 6
+          }
+        },
+        "positives": 200,
+        "detected": 149,
+        "false_alarms": 13,
+        "recall": 0.745,
+        "false_positive_rate": 0.065,
+        "f1": 0.8232044198895028,
+        "exact": 336,
+        "baseline_exact": 200
+      }
+    },
+    "Red Team": {
+      "status": "reproduced",
+      "input_sha256": "7bab7f295c77dbbe3d206631c68bc61a318882dec15ec46eaad23563dee9f6b8",
+      "metrics": {
+        "cases": 20,
+        "exact": 17,
+        "abstentions": 2,
+        "errors": 1,
+        "coverage": 0.9,
+        "by_label": {
+          "vague": {
+            "specific": 1,
+            "vague": 9,
+            "uncertain": 0
+          },
+          "specific": {
+            "specific": 8,
+            "vague": 0,
+            "uncertain": 2
+          }
+        },
+        "baseline_exact": 10
+      }
+    }
+  }
+}

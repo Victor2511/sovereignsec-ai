@@ -59,6 +59,8 @@ La [fase 29](docs/fase-29-anomalias-blue-team.md) incorpora un autoencoder local
 
 La [fase 31](docs/fase-31-calidad-red-team.md) añade la revisión opcional de la claridad de las medidas correctivas de Red Team con E5 local. Ejecuta `python -m scripts.check_red_quality --demo` para comparar las 20 decisiones con las etiquetas esperadas.
 
+La [fase 32](docs/fase-32-evaluacion-pilotos.md) evalúa AI Safety, Blue Team y Red Team en una sola ejecución local. Usa `python -m scripts.evaluate_pilots` para ver las métricas por tarea o añade `--json` para obtener el informe estructurado.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell

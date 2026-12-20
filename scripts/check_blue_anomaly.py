@@ -33,9 +33,10 @@ def review(payload):
     return result
 
 
-def run(demo=False):
+def run(demo=False, *, emit=print):
     report = json.loads((PROJECT_ROOT / "docs/evaluaciones/blue-ae-v1.json").read_bytes())
-    total = 0
+    scenarios = {}
+    total = positives = detected = false_alarms = 0
     for i, (kind, expected) in enumerate(report["scenarios"].items()):
         x = generate(102 + i, expected["total"], kind)
         flags = []
@@ -46,17 +47,28 @@ def run(demo=False):
             flags.extend(start + pos for pos in result.flagged)
         if flags != expected["positions"]:
             raise RuntimeError(f"Decisiones distintas en {kind}.")
+        scenarios[kind] = dict(total=len(x), flagged=len(flags))
         total += len(x)
+        if kind == "normal":
+            false_alarms += len(flags)
+        else:
+            positives += len(x)
+            detected += len(flags)
         if demo:
-            print(f"{kind} · {len(flags)}/{len(x)} ventanas señaladas")
-    print(platform.system(), platform.python_version(), total, "decisiones reproducidas.")
+            emit(f"{kind} · {len(flags)}/{len(x)} ventanas señaladas")
+    emit(platform.system(), platform.python_version(), total, "decisiones reproducidas.")
     if demo:
         result = review(project(sample()))
-        print(f"Ejemplo local · umbral {result.threshold:.3f}")
+        emit(f"Ejemplo local · umbral {result.threshold:.3f}")
         for pos, value in enumerate(result.scores, 1):
             status = "revisar" if pos in result.flagged else "sin alerta"
-            print(f"Ventana {pos} · error {value:.3f} · {status}")
-        print("Señal estadística orientativa. No acredita un incidente.")
+            emit(f"Ventana {pos} · error {value:.3f} · {status}")
+        emit("Señal estadística orientativa. No acredita un incidente.")
+    return dict(cases=total, scenarios=scenarios, positives=positives, detected=detected,
+                false_alarms=false_alarms, recall=detected / positives,
+                false_positive_rate=false_alarms / (total - positives),
+                f1=2 * detected / (positives + detected + false_alarms),
+                exact=detected + total - positives - false_alarms, baseline_exact=total - positives)
 
 
 if __name__ == "__main__":
