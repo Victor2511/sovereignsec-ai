@@ -13,17 +13,21 @@ def create_runtime(profile: RuntimeProfile) -> AgentRuntime:
     try:
         settings = load_environment()
         current_mode = mode_for(settings)
-        provider = settings.get("LLM_PROVIDER", "ollama").strip().lower()
         allow_external = settings.get("ALLOW_EXTERNAL_API", "false").strip().lower() == "true"
         has_deepseek_key = bool(settings.get("DEEPSEEK_API_KEY", "").strip())
 
-        if current_mode == "cloud":
-            if provider == "deepseek" and allow_external and has_deepseek_key:
+        if current_mode == "local":
+            llm = LLMClient(profile, aegisdoc=aegisdoc, environ={**settings, "LLM_PROVIDER": "ollama"})
+        elif current_mode == "cloud":
+            if allow_external and has_deepseek_key:
                 llm = LLMClient(profile, aegisdoc=aegisdoc, environ={**settings, "LLM_PROVIDER": "deepseek"})
             else:
                 llm = None
-        elif provider == "deepseek" and allow_external and has_deepseek_key:
-            llm = LLMClient(profile, aegisdoc=aegisdoc, environ={**settings, "LLM_PROVIDER": "deepseek"})
+        elif current_mode == "hybrid":
+            if allow_external and has_deepseek_key:
+                llm = LLMClient(profile, aegisdoc=aegisdoc, environ={**settings, "LLM_PROVIDER": "deepseek"})
+            else:
+                llm = LLMClient(profile, aegisdoc=aegisdoc, environ={**settings, "LLM_PROVIDER": "ollama"})
         else:
             llm = LLMClient(profile, aegisdoc=aegisdoc, environ={**settings, "LLM_PROVIDER": "ollama"})
     except ValueError:
