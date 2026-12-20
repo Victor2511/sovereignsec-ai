@@ -90,7 +90,11 @@ def prepare_request(
         if settings.get("ALLOW_EXTERNAL_API", "false").strip().lower() != "true":
             AUDIT_LOG.warning("Inferencia externa bloqueada por configuración.")
             raise ExternalInferenceBlocked("La API externa está deshabilitada.")
-        if context.contains_sensitive_data:
+        allow_lab_ips = settings.get("RED_TEAM_ALLOW_PRIVATE_IPS", "false").strip().lower() == "true"
+        ip_only_redaction = allow_lab_ips and all(
+            kind in ("ipv4_private", "ipv6_internal") for kind, _ in context.redaction_counts
+        )
+        if context.contains_sensitive_data and not ip_only_redaction:
             AUDIT_LOG.warning("Inferencia externa bloqueada por clasificación %s.", context.sensitivity)
             raise ExternalInferenceBlocked("Solo se admite contexto de origen público en la API externa.")
         api_key = settings.get("EXTERNAL_API_KEY", "").strip()

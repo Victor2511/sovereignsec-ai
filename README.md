@@ -8,7 +8,7 @@ Plataforma autónoma y soberana de ciberseguridad ofensiva, defensiva (SOC), seg
 
 ## Inicio Rápido
 
-La [guía de Ollama y DeepSeek](docs/ollama-deepseek.md) describe el selector global de la fase 35.1. En **GRC Líder → Análisis documental con los siete agentes** se puede elegir Ollama, DeepSeek o el modo híbrido. Solo las notas expresamente autorizadas y aceptadas por AegisDoc pueden salir a la nube.
+El [chat por agente](docs/chat-por-agente.md) permite conversar con DeepSeek desde cada pestaña. La [guía de proveedores](docs/ollama-deepseek.md) cubre el selector global y la revisión conjunta en GRC Líder.
 
 En Linux con Bash y uv, sigue la [guía de Debian, WSL y Canaima](docs/fase-35-linux.md). Para una instalación nueva desde la raíz del proyecto, ejecuta
 

@@ -39,11 +39,56 @@ class LLMClient:
         """Clasifica el prompt original y envía únicamente el contexto saneado."""
         if not prompt.strip():
             raise ValueError("El prompt está vacío.")
-        context = self._aegisdoc.sanitize(prompt, sensitivity=sensitivity)
+        allow_lab_ips = (
+            self._settings.get("RED_TEAM_ALLOW_PRIVATE_IPS", "false").strip().lower() == "true"
+        )
+        context = self._aegisdoc.sanitize(
+            prompt,
+            sensitivity=sensitivity,
+            allow_private_ips=allow_lab_ips,
+        )
         local = self._provider == "ollama"
         url, headers, payload = prepare_request(
             context, settings=self._settings, profile=self._profile, local=local,
         )
+        return self._send(url, headers, payload, local=local)
+
+    def public_chat(self, instruction: str, question: str, history, *, confirmed: bool) -> str:
+        """Conversación externa con mensajes públicos revisados individualmente."""
+        if self._provider != "deepseek" or confirmed is not True:
+            raise ExternalInferenceBlocked("Autoriza el uso de DeepSeek en este chat.")
+        allow_lab_ips = (
+            self._settings.get("RED_TEAM_ALLOW_PRIVATE_IPS", "false").strip().lower() == "true"
+        )
+        context = self._aegisdoc.sanitize(
+            question,
+            sensitivity="public",
+            allow_private_ips=allow_lab_ips,
+        )
+        url, headers, payload = prepare_request(
+            context, settings=self._settings, profile=self._profile, local=False,
+        )
+        messages = []
+        remaining = 6000
+        for user, answer in reversed(history[-3:]):
+            if len(user) + len(answer) > remaining:
+                break
+            pair = [
+                self._aegisdoc.sanitize(t, sensitivity="public", allow_private_ips=allow_lab_ips)
+                for t in (user, answer)
+            ]
+            if any(item.contains_sensitive_data for item in pair):
+                break
+            messages[:0] = [
+                {"role": role, "content": item.sanitized_context}
+                for role, item in zip(("user", "assistant"), pair, strict=True)
+            ]
+            remaining -= len(user) + len(answer)
+        payload["messages"] = [{"role": "system", "content": instruction}, *messages, *payload["messages"]]
+        reply = self._send(url, headers, payload, local=False)
+        return self._aegisdoc.sanitize(reply, sensitivity="internal").sanitized_context
+
+    def _send(self, url, headers, payload, *, local):
         try:
             with httpx.Client(
                 transport=self._transport,
@@ -59,8 +104,11 @@ class LLMClient:
             if not local:
                 AUDIT_LOG.warning("La inferencia externa devolvió un error HTTP.")
             status = error.response.status_code
-            help_text = {401: " Revisa la clave de API.", 402: " Revisa el saldo del proveedor.",
-                         429: " Límite de solicitudes alcanzado."} if not local else {}
+            help_text = {
+                401: " Revisa la clave de API.",
+                402: " Revisa el saldo del proveedor.",
+                429: " Límite de solicitudes alcanzado.",
+            } if not local else {}
             raise InferenceError(f"El proveedor devolvió HTTP {status}.{help_text.get(status, '')}") from None
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
             if not local:

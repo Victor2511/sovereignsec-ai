@@ -2,7 +2,7 @@
 
 ## Sin publicar
 
-- La [guía de Ollama y DeepSeek](ollama-deepseek.md) describe el selector global de la fase 35.1. En **GRC Líder → Análisis documental con los siete agentes** se puede elegir Ollama, DeepSeek o el modo híbrido. Solo las notas expresamente autorizadas y aceptadas por AegisDoc pueden salir a la nube.
+- El [chat por agente](chat-por-agente.md) permite conversar con DeepSeek desde cada pestaña. La [guía de proveedores](ollama-deepseek.md) cubre el selector global y la revisión conjunta en GRC Líder.
 
 - La [fase 35](fase-35-linux.md) incorpora un lanzador para Linux, validado en Debian 13.5 bajo WSL, y amplía la configuración de CI a Windows y Ubuntu. La validación nativa de Canaima queda para la fase 36.
 

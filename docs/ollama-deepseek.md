@@ -1,6 +1,6 @@
 # Fase 35.1 · Ollama y DeepSeek en el grafo de siete agentes
 
-Base `89aacd6`. La aplicación mantiene cinco pestañas. El selector **Inferencia de los agentes** está en la parte superior. El análisis conjunto se ejecuta en **GRC Líder → Análisis documental con los siete agentes** y utiliza el grafo LangGraph de la aplicación. La pestaña independiente de consulta pública se retiró.
+Base `89aacd6`. El modo local mantiene cinco pestañas. DeepSeek e Híbrido ofrecen siete con [chat por agente](chat-por-agente.md). El selector **Inferencia de los agentes** está en la parte superior. El análisis conjunto se ejecuta en **GRC Líder → Análisis documental con los siete agentes** y utiliza el grafo LangGraph de la aplicación. La pestaña independiente de consulta pública se retiró.
 
 ## Primera prueba en Windows
 
@@ -69,7 +69,7 @@ flowchart TD
 
 La [política](../src/intelligence/llm/routing.py) se fija antes de ejecutar las ramas del [grafo](../src/graph/workflow.py). Cada agente recibe una tarea documental distinta. Aegis revisa privacidad, Blue Team revisa conservación y respuesta defensiva, Red Team revisa claridad de medidas correctivas, Cloud Sec revisa responsabilidades, AI Safety revisa supervisión, GRC identifica obligaciones y Report redacta una síntesis. Las reglas y skills continúan ejecutándose localmente.
 
-Para DeepSeek solo se construye un mensaje con la tarea fija y las notas autorizadas, hasta 6.000 caracteres. No se incorporan el alcance, los hallazgos, la memoria de sesiones, los controles recuperados ni las respuestas de otros agentes. Cada solicitud se revisa otra vez en el cliente y la respuesta se sanea antes del informe. La síntesis del modelo se basa en el documento. La consolidación de las siete aportaciones ocurre localmente. La detección automática puede equivocarse. Verifica siempre que el texto sea público y esté autorizado para su envío.
+En la revisión documental conjunta se construye un mensaje por agente con la tarea fija y las notas autorizadas, hasta 6.000 caracteres. No se incorporan el alcance, los hallazgos, la memoria de sesiones, los controles recuperados ni las respuestas de otros agentes. Cada solicitud se revisa otra vez en el cliente y la respuesta se sanea antes del informe. La síntesis del modelo se basa en el documento. La consolidación de las siete aportaciones ocurre localmente. La detección automática puede equivocarse. Verifica siempre que el texto sea público y esté autorizado para su envío.
 
 La [integración](../src/intelligence/llm/provider.py) usa el servicio oficial HTTPS, sin redirecciones, con un máximo de 2.048 tokens de salida por llamada. Admite `deepseek-flash` y `deepseek-v4-pro`. Las configuraciones oficiales anteriores con `EXTERNAL_API_KEY`, base oficial y `deepseek-chat` mantienen compatibilidad mediante el alias Flash. Consulta la [documentación del proveedor](https://api-docs.deepseek.com/) para revisar los modelos disponibles.
 

@@ -27,7 +27,8 @@ from src.ui.design import masthead, page_intro, panel_title, profile_details
 from src.ui.dfir import show_dfir_case
 from src.ui.grc import show_grc
 from src.ui.red_team import show_red_team
-from src.ui.inference import global_selector
+from src.ui.agent_chat import show_chat
+from src.ui.inference import document_workflow, global_selector
 from src.intelligence.llm.routing import select_mode
 
 _AEGISDOC_EXTENSIONS = [
@@ -388,12 +389,14 @@ def _show_aegisdoc_panel() -> str:
 
 def main() -> None:
     st.set_page_config(page_title="SovereignSec AI", page_icon=":material/shield:", layout="wide")
-    with select_mode(global_selector()):
-        _workspace()
+    mode = global_selector()
+    with select_mode(mode):
+        _workspace(mode)
 
 
-def _workspace():
+def _workspace(mode):
     masthead()
+    external = mode in ("cloud", "hybrid")
     aegis_tab, dfir_tab, red_tab, ai_safety_tab, grc_tab = st.tabs(
         (
             ":material/verified_user: AegisDoc",
@@ -407,19 +410,34 @@ def _workspace():
     with aegis_tab:
         profile = _show_aegisdoc_panel()
     active_profile = cast(ProfileType, profile)
-    for tab, view, args in (
-        (dfir_tab, show_dfir_case, (active_profile,)),
-        (red_tab, show_red_team, ()),
-        (ai_safety_tab, show_ai_safety, (active_profile,)),
-        (grc_tab, show_grc, (active_profile,)),
+
+    with red_tab:
+        try:
+            show_red_team()
+        except SessionConflict as exc:
+            st.warning(str(exc))
+        except SessionStoreError as exc:
+            st.error(f"{exc} Revisa el archivo de sesiones de esta pestaña antes de continuar.")
+
+    for tab, agent, view, args in (
+        (dfir_tab, "blue_team", show_dfir_case, (active_profile,)),
+        (ai_safety_tab, "ai_safety", show_ai_safety, (active_profile,)),
+        (grc_tab, "grc", show_grc, (active_profile,)),
     ):
         with tab:
+            if external and st.toggle("Conversar con DeepSeek", key=f"cloud_chat_{agent}"):
+                show_chat(agent, active_profile)
+                if not st.toggle("Mostrar herramientas y sesiones locales", key=f"tools_{agent}"):
+                    if agent == "grc":
+                        document_workflow(active_profile)
+                    continue
             try:
                 view(*args)
             except SessionConflict as exc:
                 st.warning(str(exc))
             except SessionStoreError as exc:
                 st.error(f"{exc} Revisa el archivo de sesiones de esta pestaña antes de continuar.")
+
 
 
 if __name__ == "__main__":

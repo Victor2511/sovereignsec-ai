@@ -13,6 +13,7 @@ def public_client(provider, *, profile=None, environ=None, transport=None):
     selected = provider or settings.get("LLM_PROVIDER", "ollama")
     if selected not in PROVIDERS:
         raise ValueError("Selecciona ollama o deepseek para la consulta pública.")
+    allow_private_ips = settings.get("RED_TEAM_ALLOW_PRIVATE_IPS", "false").strip().lower()
     settings["LLM_PROVIDER"] = selected
     config = load_profile(profile, environ=settings)
     model = config.default_ollama_model
@@ -20,8 +21,13 @@ def public_client(provider, *, profile=None, environ=None, transport=None):
         if settings.get("ALLOW_EXTERNAL_API", "").strip().lower() != "true":
             raise ExternalInferenceBlocked("DeepSeek está desactivado. Revisa ALLOW_EXTERNAL_API en .env.")
         key, model = deepseek_config(settings)
-        settings = {"LLM_PROVIDER": "deepseek", "ALLOW_EXTERNAL_API": "true",
-                    "DEEPSEEK_API_KEY": key, "DEEPSEEK_MODEL": model}
+        settings = {
+            "LLM_PROVIDER": "deepseek",
+            "ALLOW_EXTERNAL_API": "true",
+            "DEEPSEEK_API_KEY": key,
+            "DEEPSEEK_MODEL": model,
+            "RED_TEAM_ALLOW_PRIVATE_IPS": "true" if allow_private_ips == "true" else "false",
+        }
     else:
         ollama_endpoint(settings)
     return selected, model, LLMClient(config, environ=settings, transport=transport)

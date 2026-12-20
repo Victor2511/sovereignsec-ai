@@ -27,7 +27,7 @@ def global_selector():
             st.warning("DeepSeek no está preparado. Revisa ALLOW_EXTERNAL_API, DEEPSEEK_API_KEY y DEEPSEEK_MODEL.")
         else:
             private = "Ollama" if mode == "hybrid" else "reglas locales sin LLM"
-            st.caption(f"{model} · Solo notas autorizadas en GRC Líder. Datos privados · {private}.")
+            st.caption(f"{model} · Chats públicos por agente y análisis conjunto en GRC Líder. Datos privados · {private}.")
     return mode
 
 

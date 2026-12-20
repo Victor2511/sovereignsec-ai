@@ -19,15 +19,16 @@ except ImportError:  # pragma: no cover
     pytesseract = None
 
 from src.agents.red_team_agent import analyze_buffers
+from src.intelligence.llm.routing import mode_for
+from src.memory.session_store import SessionConflict
 from src.red_team.advisor import ask_red_team_copilot
 from src.red_team.reporting import render_bundle
 from src.red_team.scope import ScopePolicy
 from src.red_team.tools import FORMATS
 from src.runtime.llm_client import LLMClient
-from src.intelligence.llm.routing import mode_for
 from src.runtime.profile_manager import load_environment, load_profile
-from src.memory.session_store import SessionConflict
 from src.services.ocr import configure_tesseract
+from src.services.public_llm import public_client
 from src.services.session_service import SessionService
 from src.ui.design import page_intro, panel_title
 
@@ -65,7 +66,6 @@ def _new_session_record(
 
 
 def _write_sessions_file(sessions: dict[str, dict]) -> None:
-    # Los callbacks de Streamlit corren antes del manejador de errores de app.py.
     try:
         SessionService("red_team").save_recent(sessions)
     except SessionConflict as exc:
@@ -179,7 +179,6 @@ def _configure_tesseract() -> str | None:
 
 
 def _extract_image_ocr(raw_bytes: bytes) -> str:
-    """Extrae texto de una imagen usando Tesseract si está disponible."""
     if Image is None or pytesseract is None:
         return ""
     if not _configure_tesseract():
@@ -205,7 +204,6 @@ def _extract_image_ocr(raw_bytes: bytes) -> str:
 
 
 def _summarize_nmap_text(raw_text: str, max_chars: int = 7500) -> str:
-    """Condensa salidas largas de Nmap preservando host, puertos abiertos, versiones y scripts."""
     lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
     open_ports = [ln for ln in lines if re.match(r"^\d+/(tcp|udp|sctp)\s+open\b", ln, re.I)]
     script_lines = [ln for ln in lines if ln.startswith(("|", "|_"))]
@@ -228,7 +226,6 @@ def _summarize_nmap_text(raw_text: str, max_chars: int = 7500) -> str:
 
 
 def _condense_chat_prompt(prompt: str) -> str:
-    """Si el mensaje incluye una salida extensa de Nmap o nxc, la resume antes de enviarla al LLM."""
     open_matches = len(re.findall(r"^\d+/(?:tcp|udp|sctp)\s+open\b", prompt, re.M | re.I))
     if len(prompt) > 4500 or ("Nmap scan report for " in prompt and open_matches >= 3):
         return _summarize_nmap_text(prompt)
@@ -281,12 +278,11 @@ def _summarize_context_file(uploaded_file) -> str:
 
 
 def _extract_clean_findings_from_history(history: list[tuple[str, str]], max_items: int = 24) -> str:
-    """Extrae líneas técnicas sustantivas del historial del chat evitando ruido Markdown o comandos sueltos."""
     cleaned_items: list[str] = []
     seen: set[str] = set()
 
     for user_msg, bot_msg in history[-8:]:
-        if bot_msg.startswith("No se pudo consultar el modelo local"):
+        if bot_msg.startswith("No se pudo consultar"):
             continue
 
         user_first = user_msg.splitlines()[0].strip() if user_msg.strip() else ""
@@ -325,7 +321,6 @@ def _extract_clean_findings_from_history(history: list[tuple[str, str]], max_ite
 
 
 def _build_report_bundle(scope_raw: str, target_raw: str, notes: str, pasted: str, fmt: str):
-    """Genera el paquete de reporte de hallazgos de forma similar al flujo defensivo."""
     clean_scope = scope_raw.strip() or target_raw.strip() or "192.0.2.0/24"
     assets = tuple(a.strip() for a in clean_scope.split(",") if a.strip()) or ("192.0.2.0/24",)
     policy = ScopePolicy(profile="audit", assets=assets)
@@ -499,7 +494,7 @@ def show_red_team() -> None:
                 st.markdown(display_prompt)
 
             with st.chat_message("assistant"):
-                with st.status("Copiloto Red Team (`pentest-coder`) trabajando...", expanded=True) as status:
+                with st.status("Copiloto Red Team trabajando...", expanded=True) as status:
                     st.write("Extrayendo contexto de archivos/capturas y preparando el prompt...")
                     attachment_summary = (
                         "\n\n".join(_summarize_context_file(f) for f in context_files)
@@ -507,22 +502,47 @@ def show_red_team() -> None:
                     )
                     current_asset = effective_target or effective_scope
                     settings = load_environment()
-                    st.write("Consultando modelo local en Ollama...")
+                    use_deepseek = (
+                        settings.get("LLM_PROVIDER", "ollama").strip().lower() == "deepseek"
+                        and settings.get("ALLOW_EXTERNAL_API", "false").strip().lower() == "true"
+                    )
                     try:
-                        if mode_for(settings) == "cloud":
-                            raise ValueError("El chat de casos queda reservado al modelo local.")
-                        llm = LLMClient(load_profile("full", environ=settings), environ=settings, timeout=180.0)
-                        reply = ask_red_team_copilot(
-                            llm,
-                            scope_prefix + _condense_chat_prompt(prompt),
-                            asset=current_asset,
-                            facts=[],
-                            attachment_summary=attachment_summary,
-                            history=history,
-                        )
+                        if use_deepseek:
+                            _, model_name, llm = public_client(
+                                "deepseek", profile="full", environ=settings
+                            )
+                            st.write(f"Consultando DeepSeek ({model_name})...")
+                            reply = ask_red_team_copilot(
+                                llm,
+                                scope_prefix + _condense_chat_prompt(prompt),
+                                asset=current_asset,
+                                facts=[],
+                                attachment_summary=attachment_summary,
+                                history=history,
+                                sensitivity="public",
+                            )
+                        else:
+                            if mode_for(settings) == "cloud":
+                                raise ValueError("El chat de casos queda reservado al modelo local.")
+                            st.write("Consultando modelo local en Ollama...")
+                            llm = LLMClient(
+                                load_profile("full", environ=settings),
+                                environ=settings,
+                                timeout=180.0,
+                            )
+                            reply = ask_red_team_copilot(
+                                llm,
+                                scope_prefix + _condense_chat_prompt(prompt),
+                                asset=current_asset,
+                                facts=[],
+                                attachment_summary=attachment_summary,
+                                history=history,
+                                sensitivity="internal",
+                            )
                         status.update(label="Análisis completado", state="complete", expanded=False)
                     except Exception as exc:
-                        reply = f"No se pudo consultar el modelo local (`pentest-coder`): {exc}"
+                        provider_label = "DeepSeek" if use_deepseek else "Ollama (`pentest-coder`)"
+                        reply = f"No se pudo consultar {provider_label}: {exc}"
                         status.update(label="Error durante el procesamiento", state="error", expanded=False)
                 st.markdown(reply)
 

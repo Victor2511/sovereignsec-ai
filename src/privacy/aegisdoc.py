@@ -85,6 +85,13 @@ _ORG_STOPWORDS = {
     "OWASP LLM",
     "NIST",
     "NIST CSF",
+    "OBSERVADO",
+    "HIPÓTESIS",
+    "KILL CHAIN",
+    "MITRE ATT&CK",
+    "RED TEAM",
+    "BLUE TEAM",
+    "PENTEST-CODER",
 }
 
 _PRIVATE_NETWORKS = tuple(
@@ -198,6 +205,7 @@ class AegisDoc:
         *,
         sensitivity: Sensitivity = "internal",
         preserve_network_addresses: bool = False,
+        allow_private_ips: bool = False,
         redact_names: bool = True,
         redact_addresses: bool = True,
         redact_phones: bool = True,
@@ -247,7 +255,6 @@ class AegisDoc:
                 full_match = match.group(0).strip()
                 upper_match = full_match.upper()
                 tail = text[match.end(0) : match.end(0) + 12].lstrip().upper()
-                # Referencia técnica de una respuesta HTTP, no un nombre en mayúsculas.
                 if re.fullmatch(r"HTTP (?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT)", full_match) and re.match(
                     r"/ [1-5][0-9]{2}\b", tail
                 ):
@@ -266,7 +273,6 @@ class AegisDoc:
                 if self._should_redact_entity(full_match, text, start, end):
                     matches.append((start, end, "person_name"))
 
-        # Une coincidencias superpuestas para no dejar fragmentos del original.
         spans: list[tuple[int, int, str]] = []
         for start, end, name in sorted(matches, key=lambda m: (m[0], -m[1])):
             if spans and start < spans[-1][1]:
@@ -275,7 +281,6 @@ class AegisDoc:
             else:
                 spans.append((start, end, name))
 
-        # Fusiona spans adyacentes del mismo tipo separados solo por conectores cortos/comas.
         merged_spans: list[tuple[int, int, str]] = []
         for start, end, name in spans:
             if merged_spans:
@@ -299,7 +304,9 @@ class AegisDoc:
 
         all_markers = (*self._replacements.values(), *self._extra_markers.values())
         previously_redacted = any(marker in text for marker in all_markers)
-        if (spans or previously_redacted) and sensitivity != "forensic":
+        non_ip_hits = {k: v for k, v in counts.items() if k not in ("ipv4_private", "ipv6_internal")}
+        has_sensitive_hits = bool(non_ip_hits) or (bool(counts) and not allow_private_ips)
+        if (has_sensitive_hits or previously_redacted) and sensitivity not in ("forensic", "public"):
             sensitivity = "confidential"
 
         return RedactionResult(
