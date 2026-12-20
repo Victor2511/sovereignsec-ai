@@ -25,8 +25,10 @@ class SkillExecutor:
 
         context = request.context
         operation = context.skill_id if known_skill(context.skill_id) else "unknown_skill"
-        with observe(operation, profile, agent_id, denied=SkillPermissionError):
+        with observe(operation, profile, agent_id, denied=SkillPermissionError) as outcome:
             if (agent_id, profile) != (context.agent_id, context.profile):
                 raise SkillPermissionError("El contexto no coincide con el llamador.")
             self._permissions.require(agent_id, profile, context.skill_id)
-            return self._registry.resolve(context.skill_id).execute(request)
+            result = self._registry.resolve(context.skill_id).execute(request)
+            outcome.record_model(result.output)
+            return result

@@ -2,6 +2,8 @@
 
 ## Sin publicar
 
+- La [fase 33](fase-33-observabilidad-dl.md) añade métricas locales de inferencia, respaldo y latencia por modelo. Ejecuta `python -m scripts.check_dl_observability` para probar los tres pilotos en un registro temporal o `python -m src.observability.metrics --dl` para consultar la auditoría local.
+
 - La [fase 32](fase-32-evaluacion-pilotos.md) evalúa AI Safety, Blue Team y Red Team en una sola ejecución local. Usa `python -m scripts.evaluate_pilots` para ver las métricas por tarea o añade `--json` para obtener el informe estructurado.
 
 - La [fase 31](fase-31-calidad-red-team.md) añade la revisión opcional de la claridad de las medidas correctivas de Red Team con E5 local. Ejecuta `python -m scripts.check_red_quality --demo` para comparar las 20 decisiones con las etiquetas esperadas.

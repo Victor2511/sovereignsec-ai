@@ -9,6 +9,7 @@ from uuid import uuid4
 from src.skills.catalog import AGENTS
 
 from . import audit_log
+from .deep_learning import PILOTS, ModelUse, model_use
 
 _span = ContextVar("document_span", default=None)
 
@@ -16,6 +17,23 @@ _span = ContextVar("document_span", default=None)
 @dataclass
 class Outcome:
     status: str = "ok"
+    version: str | None = None
+    dl: ModelUse | None = None
+    capture_dl: bool = False
+
+    def record_model(self, output):
+        if not self.capture_dl:
+            return
+        try:
+            usage = model_use(output)
+            if usage is not None:
+                self.version = output.version
+                self.dl = usage
+                if usage.fallback:
+                    self.status = "degraded"
+        except Exception:
+            # Un fallo de instrumentación no debe modificar la respuesta del agente.
+            self.capture_dl = False
 
 
 @contextmanager
@@ -24,6 +42,8 @@ def observe(operation, profile, agent=None, *, version=None, denied=()):
     if not audit_log.enabled():
         yield outcome
         return
+    outcome.version = version
+    outcome.capture_dl = operation in PILOTS
     parent = None if operation == "workflow" else _span.get()
     trace_id = parent[0] if parent else uuid4().hex
     span_id = uuid4().hex
@@ -42,7 +62,7 @@ def observe(operation, profile, agent=None, *, version=None, denied=()):
                 span_id=span_id, parent_span_id=parent[1] if parent else None,
                 operation=operation, profile=profile if profile in ("lite", "full") else "other",
                 agent=agent if agent is None or agent in AGENTS else "other",
-                status=outcome.status, version=version,
+                status=outcome.status, version=outcome.version, dl=outcome.dl,
                 duration_ms=(perf_counter_ns() - start) / 1_000_000,
             ))
         except (OSError, ValueError):

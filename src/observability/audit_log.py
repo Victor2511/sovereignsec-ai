@@ -8,10 +8,12 @@ from typing import Literal
 
 import yaml
 from filelock import FileLock
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.skills.catalog import AgentId, known_skill
 from src.state.security_state import ProfileType
+
+from .deep_learning import PILOTS, ModelUse
 
 ROOT = Path(__file__).resolve().parents[2]
 AUDIT = ROOT / "outputs/observability/document.jsonl"
@@ -32,6 +34,17 @@ class Event(BaseModel):
                     "invalid_config", "invalid_model", "missing_model", "missing_dependency", "inference_error"]
     version: str | None = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
     duration_ms: float = Field(ge=0, allow_inf_nan=False)
+
+    dl: ModelUse | None = None
+
+    @model_validator(mode="after")
+    def check_dl(self):
+        if self.dl is not None and (
+            self.operation not in PILOTS or self.agent != self.operation.split(".")[0]
+            or self.version is None or self.status != ("degraded" if self.dl.fallback else "ok")
+        ):
+            raise ValueError("Metadatos de inferencia incompatibles.")
+        return self
 
     @field_validator("operation")
     @classmethod
@@ -166,7 +179,8 @@ def _rotate() -> None:
 
 
 def append(event: Event) -> None:
-    line = (event.model_dump_json() + "\n").encode()
+    data = event.model_dump_json(exclude={"dl"} if event.dl is None else None)
+    line = (data + "\n").encode()
     with locked():
         if AUDIT.exists() and not AUDIT.is_file():
             raise OSError("Destino de auditoría inválido.")
