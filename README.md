@@ -1,32 +1,390 @@
-# SovereignSec AI (v2.0)
+# SovereignSec AI
 
-Plataforma autónoma y soberana de ciberseguridad ofensiva, defensiva (SOC), seguridad en la nube, gobernanza de IA (AI Safety), privacidad (**AegisDoc**) y cumplimiento normativo (**GRC**).
+Plataforma de análisis ofensivo, defensivo y gobernanza de seguridad con siete agentes. Convierte notas, registros y evidencias autorizadas en hallazgos trazables, los contrasta con controles y genera informes Markdown. Se puede trabajar desde una consola web Streamlit o desde la terminal. El procesamiento local, la consulta a un LLM y los modelos experimentales se configuran por separado.
 
-## Perfiles de Hardware
-- **`PROFILE=full`**: Optimizado para estaciones con GPU dedicada / aceleración ROCm y mayor RAM (ej. ASUS ROG Strix G18).
-- **`PROFILE=lite`**: Ejecución secuencial estricta, menor consumo de memoria y modelos compactos para equipos ligeros.
+**Estado del MVP** · En desarrollo activo. El autor confirmó el funcionamiento en **Canaima Linux con DeepSeek**. La [validación de Linux](docs/fase-35-linux.md) recoge las pruebas en Debian bajo WSL. La automatización de Windows y Ubuntu está en [GitHub Actions](.github/workflows/). La prueba funcional de Canaima cubre esa combinación concreta de sistema y proveedor.
 
-## Inicio Rápido
+[Instalación](#instalación) · [Configuración](#configuración) · [Primera prueba](#primera-prueba) · [Arquitectura](#arquitectura) · [Agentes y skills](#agentes-y-skills) · [Datos y RAG](#datos-y-rag) · [Deep Learning](#deep-learning-experimental) · [Verificación](#verificación) · [Hoja de ruta](#hoja-de-ruta)
 
-El [chat por agente](docs/chat-por-agente.md) permite conversar con DeepSeek desde cada pestaña. La [guía de proveedores](docs/ollama-deepseek.md) cubre el selector global y la revisión conjunta en GRC Líder.
+## Instalación
 
-En Linux con Bash y uv, sigue la [guía de Debian, WSL y Canaima](docs/fase-35-linux.md). Para una instalación nueva desde la raíz del proyecto, ejecuta
+Abre una terminal en la raíz de la copia autorizada del repositorio, donde están `pyproject.toml` y `uv.lock`. Necesitas permisos de escritura y acceso a Internet para la instalación inicial sin caché. Usa un entorno diferente para cada sistema operativo. El perfil `lite` con DeepSeek permite probar la interfaz en una máquina virtual sin cargar un LLM en la GPU invitada.
+
+### Qué se instala
+
+| Archivo | Función |
+|---|---|
+| [pyproject.toml](pyproject.toml) | Declara las dependencias directas, la versión admitida de Python, el extra `dl` y las herramientas de desarrollo. |
+| [uv.lock](uv.lock) | Fija las versiones resueltas y sus dependencias transitivas. `uv sync --locked` lee el archivo y falla si necesita actualizarlo. Se versiona en Git y nunca se ejecuta como programa. |
+| [requirements.txt](requirements.txt) | Alternativa para instalar con pip. Sus rangos pueden resolver versiones diferentes al bloqueo de uv. |
+| [requirements-dl.txt](requirements-dl.txt) | Complemento de pip para el clasificador opcional con NumPy. Se instala junto a la base. |
+| [.env.example](.env.example) | Plantilla de configuración. Guarda los valores reales en `.env` fuera de Git. |
+
+La ruta recomendada usa **uv y Python 3.12.10**. El bloqueo cubre paquetes Python. Los pesos de Ollama, el modelo E5, los conjuntos de evaluación y las herramientas externas tienen ciclos de instalación propios. Instalar el extra `dl` tampoco activa los pilotos.
+
+### Windows con PowerShell
+
+Si ya tienes `uv`, omite la primera línea. El comando `py` requiere Python instalado con su lanzador de Windows.
+
+```powershell
+py -m pip install uv==0.14.0
+uv --version
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+uv sync --locked --no-build --python 3.12.10 --extra dl
+uv pip check --python .\.venv\Scripts\python.exe
+.\.venv\Scripts\python.exe -m src.main check --profile lite
+```
+
+Puedes omitir `--extra dl` para instalar la base. Si PowerShell no encuentra `uv`, abre una terminal nueva o prueba `py -m uv --version` y sustituye `uv` por `py -m uv` en los comandos.
+
+### Canaima Linux, Debian y Ubuntu
+
+Si ya funciona `uv --version`, pasa directamente a la preparación del proyecto. Para instalar uv de forma aislada en un sistema con Python 3 y el módulo `venv` disponible, ejecuta lo siguiente.
 
 ```bash
+python3 -m venv "$HOME/.local/share/sovereignsec/uv-cli"
+"$HOME/.local/share/sovereignsec/uv-cli/bin/python" -m pip install uv==0.14.0
+export PATH="$HOME/.local/share/sovereignsec/uv-cli/bin:$PATH"
+uv --version
+```
+
+Si falta `venv`, instala el paquete `python3-venv` de tu distribución. Si ya instalaste uv con pip para tu usuario y Zsh muestra `command not found`, prueba `export PATH="$(python3 -m site --user-base)/bin:$PATH"`. Conserva la línea `export` que corresponda en `~/.zshrc` o `~/.bashrc` para las siguientes terminales.
+
+```bash
+test -f .env || cp .env.example .env
+chmod 600 .env
 bash scripts/linux.sh setup --dl
 bash scripts/linux.sh check
+```
+
+El [lanzador Linux](scripts/linux.sh) usa Bash incluso desde Zsh, prepara `.venv-linux` y comprueba ambos perfiles con `check`. Usa `setup` sin `--dl` para la base. Si compartes una carpeta con Windows, puedes definir `export SOVEREIGNSEC_LINUX_ENV="$HOME/.venvs/sovereignsec"` antes de **todos** los comandos del lanzador para guardar el entorno en el sistema de archivos Linux.
+
+### Alternativa con pip
+
+Elige una sola vía por entorno. Crea un entorno separado con Python 3.12 mediante `python -m venv .venv-pip` (en Linux usa `python3.12`). Actívalo con `.\.venv-pip\Scripts\Activate.ps1` en PowerShell o `source .venv-pip/bin/activate` en Bash. Después ejecuta lo siguiente.
+
+```bash
+python -m pip install -r requirements.txt -r requirements-dl.txt
+python -m pip check
+python -m src.main check --profile lite
+```
+
+Con pip utiliza los comandos directos de Python. El lanzador busca su propio entorno. Para reproducir las pruebas de integración continua usa uv con las dependencias de desarrollo.
+
+## Configuración
+
+Edita **`.env`** en la raíz. Las variables del proceso tienen prioridad. El selector global de Streamlit afecta a la sesión y `--mode` a una ejecución de CLI. Ninguno reescribe la plantilla.
+
+| Modo | Valor de `INFERENCE_MODE` | Uso |
+|---|---|---|
+| Ollama local | `local` | Inferencia en el servidor Ollama configurado. Para uso privado mantenlo en el equipo y deja `ALLOW_EXTERNAL_API=false`. |
+| DeepSeek | `cloud` | API externa para contenido autorizado. Requiere red, clave y saldo. |
+| Híbrido | `hybrid` | Ollama para el trabajo privado y DeepSeek para consultas públicas autorizadas. Prepara ambos proveedores. |
+
+### Ejemplo para Canaima o Windows con DeepSeek
+
+```dotenv
+PROFILE=lite
+INFERENCE_MODE=cloud
+LLM_PROVIDER=ollama
+ALLOW_EXTERNAL_API=true
+EXTERNAL_API_PROVIDER=deepseek
+EXTERNAL_API_BASE_URL=https://api.deepseek.com
+DEEPSEEK_MODEL=deepseek-flash
+DEEPSEEK_API_KEY=
+RAG_MODE=legacy
+CHROMA_PERSIST_DIR=./data/chroma_db
+```
+
+Completa `DEEPSEEK_API_KEY` solo en tu archivo local. `deepseek-flash` es el valor de la plantilla. Comprueba que el identificador esté disponible para tu cuenta. `LLM_PROVIDER` conserva la preferencia heredada si falta `INFERENCE_MODE`. La plantilla también contiene `EXTERNAL_API_KEY` y `EXTERNAL_API_MODEL` para la configuración genérica. Evita mantener dos claves distintas para la misma cuenta.
+
+### Ejemplo para Ollama
+
+```dotenv
+PROFILE=lite
+INFERENCE_MODE=local
+LLM_PROVIDER=ollama
+ALLOW_EXTERNAL_API=false
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL_LITE=qwen2.5-coder:1.5b
+```
+
+Con Ollama instalado y su servicio iniciado, comprueba `ollama list`. Si falta el modelo del ejemplo, descárgalo con `ollama pull qwen2.5-coder:1.5b`. Ajusta `OLLAMA_MODEL_FULL` y `OLLAMA_MODEL_LITE` a los nombres instalados. Dentro de una máquina virtual, `localhost` apunta al invitado. Reinicia Streamlit después de editar el entorno.
+
+| [Perfil](config/profiles.yaml) | Agentes simultáneos | Presupuesto de contexto | Controles recuperados | Clasificadores profundos |
+|---|---:|---:|---:|---|
+| `lite` | 1 | 4096 | hasta 3 | Deshabilitados por perfil |
+| `full` | hasta 3 | 16 384 | hasta 6 | Sujetos a configuración y pesos |
+
+El perfil predeterminado es `full`. El contexto efectivo también depende del cliente y del modelo. El perfil y el proveedor se eligen de forma independiente.
+
+## Primera prueba
+
+**1. Comprueba la configuración y abre Streamlit.** Si solo utilizas Ollama, omite la comprobación de DeepSeek. `--check` revisa la configuración local sin consumir saldo y deja pendiente la validación de la clave contra el servicio.
+
+```powershell
+# Windows
+.\.venv\Scripts\python.exe -m src.main public-llm --provider deepseek --check
+.\.venv\Scripts\python.exe -m streamlit run src/ui/app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
+```
+
+```bash
+# Linux
+bash scripts/linux.sh cli public-llm --provider deepseek --check
 bash scripts/linux.sh ui
 ```
 
-### Instalación con pip
+**2. Abre [Streamlit](http://127.0.0.1:8501)** en el navegador del mismo sistema. En VirtualBox, abre el navegador dentro de Canaima. Elige `lite` y el proveedor. Prueba primero AegisDoc con `Contacto: persona@example.test` y verifica la redacción local.
 
-1. Copia `.env.example` a `.env` y ajusta `PROFILE` y tus modelos locales en Ollama.
-2. Instala dependencias: `pip install -r requirements.txt`
-3. Ejecuta las pruebas base: `pytest`
+**3. Valida una respuesta real.** En GRC Líder usa una nota ficticia como «La organización declara copias semanales. Falta evidencia de una prueba de restauración». Para DeepSeek revisa el contenido y confirma el envío. Comprueba el proveedor indicado, las referencias, los avisos y el informe descargado. Un informe generado solo con reglas tras un fallo del proveedor no acredita conectividad. Detén el servidor con `Ctrl+C`.
 
-Consulta el [cierre de la migración](docs/fase-10-cierre.md) para revisar las rutas compatibles, los resultados de las pruebas y las limitaciones.
+### Terminal
 
-## Consola y CLI
+Los ejemplos con `python` presuponen el entorno activo. En Windows puedes sustituirlo por `.\.venv\Scripts\python.exe`. En Linux sustituye `python -m src.main` por `bash scripts/linux.sh cli`.
+
+```bash
+python -m src.main --help
+python -m src.skills
+python -m src.main run --profile lite --mode local --scenario CaudalSec --skills
+python -m src.main run --help
+```
+
+Hay escenarios sintéticos de SovereignSec AI, CaudalSec y ViaLens. Para archivos propios indica el alcance con `--scope`, el tipo con `--kind` (`notes`, `http`, `logs` o `iac`) y la ruta con `--evidence-file`. Usa `--skills json` para inspeccionar resultados estructurados.
+
+**Prueba opcional con coste.** Crea `politica.txt` con la nota ficticia anterior. La confirmación del flujo documental autoriza hasta siete solicitudes facturables. Utiliza únicamente notas públicas revisadas.
+
+```bash
+python -m src.main run --profile lite --mode cloud --kind notes --evidence-file politica.txt --confirm-public
+```
+
+## Arquitectura
+
+La interfaz y la CLI comparten servicios. **LangGraph** coordina el flujo documental y las dependencias entre agentes. El cliente de inferencia se encarga del proveedor. Una pregunta en una pestaña puede resolverse con el contexto de ese caso sin lanzar el grafo completo.
+
+```mermaid
+flowchart TD
+    UI[Streamlit] --> S[Servicios y configuración]
+    CLI[CLI] --> S
+    S --> W[Flujo documental]
+    S --> C[Consulta de un caso]
+    W --> P[Alcance, saneamiento y controles]
+    P --> A[Aegis]
+    A --> B[Blue Team]
+    A --> R[Red Team]
+    A --> I[AI Safety]
+    A --> N[Cloud Sec]
+    B --> M[Consolidación ordenada]
+    R --> M
+    I --> M
+    N --> M
+    M --> G[GRC Líder]
+    G --> F[Report]
+    F --> O[Informe Markdown y artefactos]
+    C --> H[Respuesta contextual]
+```
+
+Las ramas representan dependencias lógicas. `lite` las recorre en secuencia y `full` las agrupa respetando su límite de concurrencia. `run_workflow()` consolida en orden estable. El estado compartido `SecurityState` recoge, entre otros datos, alcance, referencias, hallazgos, controles, resultados de skills en `artifacts` e incidencias en `errors`. Si la inferencia falla, el flujo puede conservar resultados deterministas. Revisa siempre los avisos antes de interpretar la cobertura del informe.
+
+### Mapa del repositorio
+
+```text
+.
+├── .github/workflows/     Automatización de calidad
+├── .streamlit/            Configuración visual
+├── config/                Perfiles, agentes, permisos, modelos y auditoría
+├── data/                  Catálogos y datos locales de ejecución
+├── docs/                  Diseño, decisiones, pruebas y comparativas
+├── models/                Recursos de modelos del proyecto
+├── outputs/               Artefactos generados según la ejecución
+├── scripts/               Lanzador Linux, preparación, evaluación y diagnóstico
+├── src/
+│   ├── main.py            Entrada de la CLI
+│   ├── ui/                Streamlit, paneles y chats
+│   ├── services/          Casos de uso y persistencia de sesiones
+│   ├── graph/ y state/    Orquestación y estado compartido
+│   ├── core/              Contratos comunes y validación
+│   ├── agents/            Responsabilidades por dominio
+│   ├── skills/            Catálogo, permisos y ejecución
+│   ├── privacy/           AegisDoc
+│   ├── runtime/           Perfiles, clientes y adaptadores
+│   ├── intelligence/      LLM, embeddings, RAG y aprendizaje profundo
+│   ├── memory/            ChromaDB e índice auxiliar
+│   ├── tools/ y red_team/ Procesamiento especializado de evidencias
+│   └── observability/     Auditoría y métricas
+└── tests/                 Pruebas y ejemplos controlados
+```
+
+## Agentes y skills
+
+Streamlit presenta **cinco pestañas** para AegisDoc, Blue Team, Red Team, AI Safety y GRC Líder. **Cloud Sec y Report** participan en el flujo coordinado. La elección del proveedor afecta a las consultas que usan un LLM. Las validaciones de referencias, recuentos y reglas locales siguen teniendo su propia ejecución.
+
+Una *skill* es una operación acotada con entradas y salidas validadas. La asignación de [agents.yaml](config/agents.yaml) y los permisos de [skills.yaml](config/skills.yaml) determinan qué puede ejecutar cada agente. El catálogo tiene **16 skills únicas**, nueve habilitadas y siete opcionales. Las dos compartidas se cuentan una sola vez.
+
+| Agente | Responsabilidad y resultado | Skills de base | Opcionales |
+|---|---|---|---|
+| AegisDoc | Identifica y oculta datos sensibles, resume las categorías detectadas. | `aegis.redaction_summary` | — |
+| Blue Team | Ordena registros y vincula observaciones con su fuente. | `blue_team.evidence_timeline` | `blue_team.log_anomaly_score` |
+| Red Team | Revisa la calidad y los campos de informes existentes. | `red_team.report_validation` | `red_team.report_quality_dl` |
+| Cloud Sec | Relaciona evidencias de configuración con controles defensivos. | `cloud_sec.control_mapping` | — |
+| AI Safety | Clasifica riesgos de contenido y resume severidad. | `ai_safety.risk_classification` | `ai_safety.risk_dl` |
+| GRC Líder | Consolida hallazgos y marca controles sin evidencia registrada. | `grc.evidence_coverage`, `shared.word_count`, `shared.summarize` | `grc.evidence_mapping`, `grc.control_gap_semantic` |
+| Report | Redacta el informe y avisa de referencias vacías o duplicadas. | `report.validate_references`, `shared.word_count`, `shared.summarize` | `report.semantic_consistency`, `report.citation_grounding` |
+
+**Cómo leer un resultado.** En el ejemplo de las copias semanales, una política demuestra que existe una declaración. Para acreditar una restauración haría falta un registro de la prueba. GRC identifica la falta de respaldo, Report permite revisar las referencias y la persona responsable decide qué evidencia adicional solicitar. La similitud semántica por sí sola no demuestra cumplimiento.
+
+### Trabajo con casos
+
+- **Blue Team** reúne capturas PCAP/PCAPNG, exportaciones de Volatility 3 y observaciones de memoria. El modo Campo devuelve valores literales con fuentes. Informe forense organiza cronología, correlaciones y remediación. Automático adapta el formato a la pregunta. La disponibilidad de TShark, símbolos y herramientas de memoria afecta al detalle. Consulta `python -m src.main dfir --help`. El entorno opcional de Kali en WSL es específico de Windows y puede mantenerse desactivado con `DFIR_WSL_AUTO_INSTALL=0`.
+- **Red Team** permite revisar informes y exportaciones ya obtenidas, contrastar discrepancias y conservar la procedencia de cada observación. Al cambiar las entradas, revisa de nuevo el contexto del caso.
+- **AI Safety** separa el resultado de reglas de la valoración experimental. Comprueba las etiquetas y la evidencia original antes de adoptar una decisión.
+- **GRC Líder** permite trabajar con escenarios o notas, filtrar hallazgos y descargar el informe. Revisa el alcance, la cobertura y los errores antes de compartirlo.
+
+## Privacidad y proveedores
+
+```mermaid
+flowchart LR
+    T[Texto de consulta] --> A[AegisDoc y controles de origen]
+    A --> D{Destino autorizado}
+    D -->|Local| L[Ollama]
+    D -->|Externo| V{Permisos y validación}
+    V -->|Aceptado| E[DeepSeek por HTTPS]
+    V -->|Rechazado| B[Aviso al usuario]
+    D -->|Sin autorización| B
+    L --> R[Respuesta]
+    E --> R
+```
+
+El diagrama describe las consultas al LLM. El saneamiento aplica patrones y puede omitir información sensible por contexto. **Revisa el texto antes del envío.** Mantén en local los expedientes privados, datos personales, credenciales, volcados, capturas e historiales. Conserva `RED_TEAM_ALLOW_PRIVATE_IPS=false`. No publiques `.env`, registros de sesión ni capturas de pantalla con claves. La API procesa fuera del equipo el contenido que se le envía.
+
+Para revisar el filtro sin llamar a ningún proveedor, usa el intérprete del entorno.
+
+```python
+from src.privacy.aegisdoc import AegisDoc
+
+resultado = AegisDoc().sanitize("Contacto: persona@example.test")
+print(resultado.as_state_update())
+```
+
+Más detalles en [proveedores de inferencia](docs/ollama-deepseek.md) y [chat por agente](docs/chat-por-agente.md). Los documentos de fase describen el alcance en el momento de cada entrega.
+
+## Datos y RAG
+
+**ChromaDB** funciona como base vectorial persistente dentro del proyecto. No requiere iniciar un servidor SQL. El catálogo inicial contiene 14 resúmenes de controles seleccionados de ISO/IEC 27001, ISO/IEC 42001, NIST CSF 2.0 y referencias OWASP. Para una auditoría formal consulta las publicaciones originales. El catálogo se puede cargar repetidamente sin duplicar controles.
+
+| Almacenamiento | Contenido y uso |
+|---|---|
+| `data/chroma_db/` | Directorio predeterminado de Chroma, configurable con `CHROMA_PERSIST_DIR`. |
+| `semantic_grc` | Controles y documentos para recuperar contexto. |
+| `episodic_findings` | Hallazgos que se indexan explícitamente. |
+| `procedural_playbooks` | Colección destinada a procedimientos. Su contenido depende de la carga realizada. |
+| `grc_e5_614241f622f5_cosine_v1` | Colección auxiliar de E5 con su propia dimensión y métrica. |
+| `data/*_sessions.json` | Historial local de los servicios con persistencia. Otros estados pueden durar solo la sesión de Streamlit. |
+| `data/dfir_cache/` | Observaciones filtradas por huella y plugin para evitar reprocesar memoria. |
+| `outputs/` | Evaluaciones, informes de pruebas, modelos descargados y auditoría según opciones. |
+
+Cerrar un caso en pantalla no garantiza el borrado de archivos, cachés o copias exportadas. Restringe el acceso al directorio, detén la aplicación antes de copiar una base activa y guarda las copias de seguridad fuera del repositorio. Excluye sesiones y evidencias privadas del entrenamiento.
+
+```mermaid
+flowchart TD
+    Q[Consulta saneada] --> M{RAG_MODE}
+    M -->|legacy o hybrid| L[Índice léxico de 1024 dimensiones]
+    M -->|e5| E[E5 local de 384 dimensiones]
+    M -->|e5_hybrid| L
+    M -->|e5_hybrid| E
+    L --> K[Ordenación o fusión según el modo]
+    E --> K
+    K --> C[Controles seleccionados por perfil]
+    C --> G[Contexto GRC y referencias del informe]
+```
+
+La recuperación aumentada por generación (RAG) busca referencias al responder, sin entrenar de nuevo el LLM. `legacy` conserva el ranking léxico original. `hybrid` reordena por frecuencia, título y códigos. `e5` usa similitud coseno con embeddings multilingües. `e5_hybrid` combina ambas listas. **`RAG_MODE=hybrid` es independiente de `INFERENCE_MODE=hybrid`.**
+
+Ejemplo local que inicializa la base y consulta el catálogo sin usar una clave.
+
+```python
+from src.memory.chroma_store import ChromaStore
+
+store = ChromaStore()
+store.seed_baseline_controls()
+print(store.query_controls("copias de seguridad y restauración"))
+```
+
+Para preparar el piloto en un entorno con acceso a red ejecuta `python -m scripts.evaluate_rag_e5 --download --keep-index`. Comprueba `E5_MODEL_DIR=outputs/phase25/model`. E5 utiliza ONNX int8 en CPU y verifica la revisión y las huellas de los pesos y el tokenizador. La evaluación conserva su índice en `outputs/phase26/chroma/` separado de la memoria de uso diario. Para volver a la ruta base configura `RAG_MODE=legacy` y reinicia.
+
+En la [comparativa de RAG](docs/fase-26-rag-e5.md) la fusión acertó la primera referencia en 42 de 45 consultas y rechazó 13 de 13 consultas ajenas. En `full` la cobertura bajó de 95,56 % a 93,33 %. Por eso se mantiene `legacy` como opción inicial.
+
+## Deep Learning experimental
+
+Los pilotos son ayudas para revisión humana. El LLM genera texto, E5 representa textos mediante vectores y los clasificadores o detectores resuelven tareas específicas. Elegir DeepSeek no descarga modelos locales ni habilita estas skills. Revisa [models.yaml](config/models.yaml), el perfil, los permisos de cada skill y la presencia de artefactos antes de interpretar las salidas.
+
+| Experimento | Qué se midió | Resultado registrado |
+|---|---|---|
+| [Clasificación documental](docs/fase-24-documentos-reales.md) | Generalización de v3 y variantes con documentos externos | 5/12 aciertos para el piloto equilibrado frente a 3/12 para v3. |
+| [Corpus multilingüe](docs/fase-25-corpus-multilingue.md) | 200 documentos reales y evaluación independiente con E5 | 24/32 en español y 51/56 en inglés. |
+| [GRC y Report](docs/fase-26-1-semantica-grc-report.md) | Correspondencia entre evidencia y control, brechas, coherencia y respaldo de citas | Cuatro comprobaciones opcionales con E5. |
+| [AI Safety](docs/fase-27-ai-safety.md) | Coincidencia exacta del conjunto de etiquetas de riesgo | 23/32 casos. F1 macro de 0,7189. |
+| [Blue Team](docs/fase-29-anomalias-blue-team.md) | Autoencoder sobre ventanas de 20 eventos con seis características | 336/400 decisiones correctas. Sensibilidad de 74,5 % y 6,5 % de falsos positivos entre las ventanas normales. |
+| [Red Team](docs/fase-31-calidad-red-team.md) | Claridad de recomendaciones de remediación | 17/20 aciertos, dos abstenciones y un error. |
+
+Las 452 decisiones de los tres últimos pilotos corresponden a tareas distintas con casos controlados. Sumar aciertos ocultaría diferencias entre clasificación multietiqueta, detección de anomalías y abstención. Los resultados históricos no estiman por sí solos el rendimiento en producción. Para reproducirlos revisa primero las fuentes, licencias, particiones y requisitos de cada fase. Separa entrenamiento, calibración y prueba por documento de origen.
+
+```bash
+python -m src.main classify-document --profile full
+python -m scripts.check_semantic_skills
+python -m scripts.evaluate_pilots --json
+python -m scripts.check_dl_observability
+python -m scripts.benchmark_dl
+```
+
+En Linux también puedes ejecutar `bash scripts/linux.sh evaluate`. Revisa si cada piloto ejecutó el modelo, se abstuvo o utilizó el mecanismo de respaldo. Una ejecución con respaldo no valida los pesos. Si faltan recursos, consulta la guía del piloto antes de habilitarlo. Para regresar a la base desactiva las skills experimentales, restaura la configuración de modelos y usa `legacy`.
+
+## Verificación
+
+El diagnóstico de perfil comprueba el entorno. La suite automatizada comprueba contratos, servicios, privacidad, interfaces y regresiones. La prueba manual con el proveedor confirma por separado la conectividad y la respuesta. Ejecuta las verificaciones desde la raíz con datos de prueba.
+
+```powershell
+# Windows
+.\.venv\Scripts\python.exe -m src.main check --profile full
+.\.venv\Scripts\python.exe -m pytest -q -ra --tb=short --junitxml=outputs/quality/results.xml
+.\.venv\Scripts\python.exe -m scripts.verify_delivery outputs/quality/results.xml
+```
+
+```bash
+# Linux
+bash scripts/linux.sh check
+bash scripts/linux.sh test
+```
+
+Revisa las pruebas omitidas y sus motivos, especialmente las que necesitan muestras opcionales. Para documentar una entrega registra el commit, la distribución, la versión de Python, el perfil, el proveedor, las pruebas ejecutadas y las omisiones. Evita incluir claves o evidencias personales en los reportes.
+
+### Observabilidad
+
+La auditoría documental se controla con `document_audit` en [logging.yaml](config/logging.yaml). Está desactivada inicialmente. Tras un cambio reinicia la aplicación. El registro local `outputs/observability/document.jsonl` rota a los 5 MiB y conserva hasta tres copias anteriores con los valores de la plantilla.
+
+```bash
+python -m src.observability.metrics
+python -m src.observability.metrics --dl --recent 5
+```
+
+Comprueba volumen de ejecuciones, fallos, uso del mecanismo de respaldo y latencia p95 por modelo. Una auditoría desactivada o sin eventos deja las métricas sin datos. La medición de rendimiento se interpreta junto con el hardware, el tamaño del lote y el estado de la caché.
+
+### Problemas frecuentes
+
+| Síntoma | Comprobación |
+|---|---|
+| `uv sync --locked` falla | Verifica que `pyproject.toml` y `uv.lock` pertenezcan al mismo commit. Con `--no-build` se requieren paquetes binarios compatibles con la plataforma. |
+| Falta un módulo | Comprueba `python -c "import sys; print(sys.executable)"` y usa el intérprete del entorno correcto. |
+| Streamlit abre en el sistema equivocado | Abre la URL en el mismo equipo o invitado donde se inició el proceso. Si el puerto está ocupado, usa `--server.port 8502` en la ejecución directa. |
+| DeepSeek figura sin configurar | Revisa el selector, `ALLOW_EXTERNAL_API`, el modelo, la clave y posibles variables del proceso que sobrescriben `.env`. Reinicia la sesión. |
+| La comprobación pasa y la consulta falla | Comprueba conectividad, saldo, modelo y autorización de la cuenta. Revisa el mensaje sin divulgar la clave. |
+| Ollama no responde | Comprueba el servicio, la URL y el nombre exacto del modelo con `ollama list`. |
+| Faltan controles o resultados E5 | Revisa el directorio de Chroma, el modo RAG, las huellas y la ruta de los pesos. Prueba el mismo texto con `legacy`. |
+| El análisis de memoria queda incompleto | Verifica la disponibilidad de símbolos, plugins y permisos de lectura. Consulta `DFIR_SYMBOLS_DIR` y `--memory-symbols`. |
+
+## Documentación técnica por fase
+
+El [directorio de documentación](docs/) reúne las decisiones de arquitectura y los resultados históricos. Los siguientes enlaces permiten reproducir entregas concretas. Sus cifras y configuraciones corresponden a cada fase.
+
 
 Consulta el [catálogo de skills de la fase 11](docs/fase-11-catalogo-skills.md) con `python -m src.skills`. El comando muestra las implementaciones registradas, las asignaciones y los permisos efectivos por agente y perfil sin ejecutar las skills.
 
@@ -76,168 +434,25 @@ La [fase 32](docs/fase-32-evaluacion-pilotos.md) evalúa AI Safety, Blue Team y 
 
 La [fase 33](docs/fase-33-observabilidad-dl.md) añade métricas locales de inferencia, respaldo y latencia por modelo. Ejecuta `python -m scripts.check_dl_observability` para probar los tres pilotos en un registro temporal o `python -m src.observability.metrics --dl` para consultar la auditoría local.
 
-La [fase 34](docs/fase-34-optimizacion-dl.md) evita cargas simultáneas del mismo E5 y cálculos repetidos dentro de cada lote. Ejecuta `python -m scripts.benchmark_dl` para medir los tres pilotos con entradas sintéticas.
+La [fase 35](docs/fase-35-linux.md) documenta el lanzador Linux y la validación Debian bajo WSL. La prueba posterior del autor en Canaima con DeepSeek amplía la evidencia funcional disponible.
 
-La [fase 35](docs/fase-35-linux.md) incorpora un lanzador para Linux, validado en Debian 13.5 bajo WSL, y amplía la configuración de CI a Windows y Ubuntu. La validación nativa de Canaima queda para la fase 36.
+## Hoja de ruta
 
-Ejecuta estos comandos desde la raíz del proyecto.
+Próximas líneas de trabajo propuestas, sujetas a validación y priorización.
 
-```powershell
-python -m src.main check --profile lite
-python -m src.main run --profile lite --scenario CaudalSec
-python -m streamlit run src/ui/app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
-```
+| Prioridad | Trabajo previsto | Cómo comprobar el avance |
+|---|---|---|
+| 1. Canaima Linux | Formalizar la prueba funcional con una matriz de versiones, recursos y proveedores. Incluir instalación limpia, reinicio y persistencia en máquina virtual y equipo físico. | Publicar resultados reproducibles, duración, consumo de RAM y omisiones por plataforma. |
+| 2. Instalación y soberanía | Preparar una distribución local con dependencias verificadas, modelos autorizados y guía de operación sin conexión. | Repetir una demostración sin red después del aprovisionamiento. |
+| 3. Privacidad y trazabilidad | Ampliar pruebas de redacción y de selección de destino en chats y flujos documentales. Documentar retención y eliminación de datos locales. | Verificar con datos ficticios los rechazos, las confirmaciones y el proveedor efectivo. |
+| 4. RAG y calidad documental | Ampliar fuentes autorizadas en español, casos sin respuesta y conjuntos de prueba independientes. | Comparar cobertura, precisión de citas, latencia y consumo con la línea base en ambos perfiles. |
+| 5. Modelos especializados | Calibrar los pilotos con muestras representativas y ampliar la evaluación de AegisDoc y Cloud Sec. | Publicar falsos positivos, sensibilidad, abstenciones y criterios de activación por tarea antes de cambiar los valores predeterminados. |
 
-En Streamlit puedes editar los escenarios sintéticos de SovereignSec AI, CaudalSec y ViaLens, seleccionar el perfil, filtrar hallazgos y descargar el informe Markdown. Para analizar un archivo desde la CLI, usa `python -m src.main run --scope "Auditoría local" --kind iac --evidence-file compose.yaml`. Los tipos de evidencia son `notes`, `http`, `logs` e `iac`.
+## Propiedad Intelectual y Licencia
 
-`run_workflow()` compila el grafo, sanea la evidencia y carga el catálogo normativo. `lite` ejecuta los agentes en secuencia. `full` los agrupa con el límite de concurrencia del perfil y consolida los resultados en el orden declarado. Si falla la inferencia, el informe conserva los hallazgos deterministas y registra la incidencia.
+Copyright (c) 2026 Victor Gabriel Rojas Garcia. Todos los derechos reservados.
 
-## Núcleo de privacidad e inferencia
-
-`load_profile()` toma `PROFILE` del entorno del proceso o de `.env` y usa `full` cuando la variable está ausente. Los parámetros de ambos perfiles se definen en `config/profiles.yaml`.
-
-```python
-from src.privacy.aegisdoc import AegisDoc
-
-result = AegisDoc().sanitize("Contacto: persona@example.test")
-privacy_fields = result.as_state_update()
-```
-
-`LLMClient().generate(prompt)` aplica AegisDoc y utiliza Ollama en la interfaz local. Para usar la API externa hay que seleccionar su proveedor, habilitar `ALLOW_EXTERNAL_API`, configurar el endpoint HTTPS, el modelo y la clave, y pasar `sensitivity="public"` únicamente para material de origen público. La detección mediante patrones complementa la clasificación del origen. Para registrar los envíos externos autorizados, configura el registro de Python en nivel `INFO` para `src.runtime.llm_client`.
-
-## Memoria local y ejecución de herramientas
-
-```python
-from src.memory.chroma_store import ChromaStore
-
-store = ChromaStore()
-store.seed_baseline_controls()
-controls = store.query_controls("copias de seguridad y restauración")
-```
-
-ChromaDB usa `CHROMA_PERSIST_DIR` (por defecto, `data/chroma_db` dentro del proyecto). La carga del catálogo se puede repetir sin duplicar registros. `query_controls()` devuelve hasta 6 controles en `full` y 3 en `lite`. La búsqueda usa vectores léxicos calculados localmente. Usa `index_document()` o `index_finding()` para aplicar AegisDoc antes de persistir.
-
-`SandboxRunner().run("python", ["--version"])` comprueba la versión del intérprete. `SandboxRunner().run("json-validate", ["data/samples/ejemplo.json"])` valida un archivo JSON existente dentro del workspace sin imprimir su contenido. Configura el registro de Python en nivel `INFO` para `src.tools.sandbox_runner` si necesitas conservar la auditoría de ejecuciones exitosas.
-
-## Agentes de análisis
-
-### Caso Blue Team · SOC y DFIR
-
-Abre la pestaña **Caso Blue Team** para combinar PCAP/PCAPNG, exportaciones JSON de Volatility 3 y muestras. Incorpora cada exportación con su plugin (`info`, `pslist`, `pstree`, `cmdline`, `netscan`, `dlllist`, `malfind`, `svcscan` o `modules`). El hilo conserva las observaciones saneadas para preguntas de seguimiento. **Cerrar y limpiar caso** descarta el caso activo de la sesión.
-
-El modo **Campo** devuelve valores y referencias literales con su certeza. El modo **Informe forense** organiza cronología, fuentes, correlaciones, marcos defensivos, detecciones y remediación. El modo **Automático** elige el informe al pedirlo explícitamente. Las consultas del caso se resuelven localmente sobre observaciones estructuradas.
-
-```powershell
-python -m src.main dfir --pcap red.pcapng --question "¿Cuál fue la ruta UNC?"
-python -m src.main dfir --volatility info=info.json --question "¿Cuál es la base del kernel?"
-python -m src.main dfir --memory-dump memdump.mem --question "¿Cuál es la base del kernel?"
-python -m src.main dfir --memory-dump /mnt/c/casos/memdump.mem --memory-plugin filescan --question "¿Qué archivos ves en memoria?"
-python -m src.main dfir --sample muestra.bin --yara reglas.yar --question "¿Qué familia sugiere la muestra?"
-python -m src.main dfir --pcap red.pcapng --volatility netscan=netscan.json --sample muestra.bin --mode report
-```
-
-El caso acepta hasta 12 archivos. En Streamlit, usa **Ruta local de un volcado .mem grande** para abrir el original desde disco sin pasar por el límite de subida de 25 MiB. Inicia el servidor en `127.0.0.1` como en el ejemplo de este README, o configura `DFIR_LOCAL_ROOT` con la carpeta que el servidor puede leer. Desde Windows puedes usar una ruta de unidad o su equivalente `/mnt/c/...`. Las rutas nativas de Kali se resuelven mediante WSL cuando está disponible.
-
-Streamlit ejecuta `windows.info` al incorporar un volcado. Las preguntas y **Preparar informe forense** seleccionan los demás plugins offline. Puedes subir exportaciones JSON o TSV juntas y la interfaz identifica el plugin por las columnas o el nombre del archivo. En la CLI, `--memory-plugin` permite elegir plugins explícitamente. La caché `data/dfir_cache/` conserva observaciones filtradas por huella y plugin. Si faltan símbolos, configura `DFIR_SYMBOLS_DIR` en Streamlit o usa `--memory-symbols` en la CLI.
-
-Para capturas, el caso usa TShark cuando está disponible y complementa el resultado con el parser local. El límite de reconstrucción TCP es configurable de 0,5 a 4 MiB por mensaje mediante la interfaz o `--stream-mib`. Las respuestas sobre contenido citan bytes, huellas, confirmaciones y estados observados. La interfaz muestra el inventario de herramientas locales y de Kali en **Entorno de análisis**.
-
-#### Aprovisionamiento de herramientas en Kali WSL
-
-Para habilitar instalación automática, establece `DFIR_WSL_AUTO_INSTALL=1` en `.env` o en el entorno del servidor. El caso primero busca las herramientas del entorno virtual y Windows, luego las instaladas en `kali-linux`. Si necesita una herramienta faltante, solicita un paquete fijo del repositorio configurado en Kali. APT usa `sudo -n`, por lo que necesita autorización no interactiva ya configurada para esos comandos. El modo está pensado para un servidor de análisis administrado. [Interoperabilidad de Windows y WSL](https://learn.microsoft.com/en-us/windows/wsl/interop)
-
-Las consultas al inventario solo detectan instalaciones. La ingesta puede solicitar `tshark`, `tcpdump`, `binutils`, `volatility3`, `python3-yara` o `upx-ucl` según la capacidad que falta. El código vuelve a detectar el ejecutable después de APT. Si Kali, los permisos o el paquete faltan, conserva el análisis disponible y acepta exportaciones forenses. Los resultados y las limitaciones se muestran en Campo e Informe. [Repositorio de Kali](https://pkg.kali.org/)
-
-Para un volcado de 1 GiB o más, la CLI permite cinco minutos por plugin de forma predeterminada. Ajusta este plazo con `--memory-timeout` de 30 a 900 segundos o desde **Opciones de memoria** en Streamlit. La ruta local permite analizar un volcado grande directamente desde disco.
-
-```powershell
-python -m src.main dfir --pcap C:/casos/capture.pcapng --mode report
-python -m src.main dfir --memory-dump /mnt/c/casos/memdump.mem --memory-plugin info --memory-timeout 300 --question "¿Cuál es la base del kernel?"
-python -m src.main dfir --sample C:/casos/muestra.exe --unpacked-sample C:/casos/copia.exe --question "¿Qué APIs y cadenas se observaron?"
-```
-
-Para muestras, usa `pefile`, cadenas ASCII/UTF-16, hashes y reglas YARA locales. Cuando existe, se usa también `strings` para cadenas ASCII con offsets. El informe separa dominios compatibles con tráfico del sistema de los pivotes de investigación y exporta el inventario y el Markdown localmente.
-
-El análisis estático acepta ZIP y EML. Para un ZIP cifrado, usa el campo **Contraseña del ZIP** en Streamlit o `--sample archivo.zip --zip-password` en la CLI. El caso cita cabeceras declaradas, adjuntos, cargas recuperadas de regiones PE reconocibles y sus hashes. Las cadenas de creación de tareas, controladores y mensajes se presentan como indicios estáticos.
-
-La ingesta coteja automáticamente las huellas con el catálogo local versionado en `src/tools/sample_intelligence_catalog.json`. El catálogo contiene referencias públicas por hash y se usa también al incorporar un EML sin archivos complementarios. **Descargar huellas de muestras** exporta los indicadores observados, incluidos los de componentes recuperados. La cobertura de atribución depende de las fuentes disponibles en el catálogo y de los indicadores adicionales que se aporten.
-
-Para cotejar huellas con inteligencia conocida, adjunta un JSON en **Indicadores de inteligencia por hash** o usa `--sample-intel indicadores.json`. El JSON contiene una lista de objetos con `hash` (SHA-256 o SHA-1), `source` (URL HTTPS) y campos opcionales `family`, `actor`, `first_written` y `account`. Solo se muestran registros cuya huella coincide con bytes analizados y se conserva la fuente declarada. Para `account` se requiere además una coincidencia literal con offset en los bytes del componente.
-
-Pregunta «¿Qué cadenas relevantes aparecen en la muestra?» para ver FQDN, IP, URL sin parámetros, rutas, claves de registro e indicios de herramientas. El triaje de empaquetado distingue las importaciones del stub de las observaciones de una copia descomprimida. La entropía alta se registra como indicio, sin asignarle automáticamente una familia o un empaquetador.
-
-Para revisar importaciones, pregunta «¿Qué APIs aparecen en la tabla PE y cuáles son compatibles con el stub?». Para analizar una copia obtenida en el laboratorio, adjúntala a la muestra original en Streamlit o usa `--unpacked-sample copia.bin`. El caso registra la huella de cada archivo y la procedencia de sus observaciones.
-
-La opción `--native-upx` de la CLI (o `DFIR_NATIVE_UPX=1` en el servidor de Streamlit) prueba UPX local o en Kali cuando coinciden firma y secciones UPX y falta una copia aportada. Opera sobre archivos temporales. Para muestras no confiables, usa una copia obtenida en un entorno aislado. [Consideraciones de seguridad de UPX](https://github.com/upx/upx/blob/devel/doc/upx-doc.html)
-
-**Entorno de análisis** detecta Ghidra e IDA en `PATH` o mediante `DFIR_GHIDRA_HOME` (raíz de Ghidra) y `DFIR_IDA_PATH` (ruta al ejecutable). Genera la exportación en tu herramienta y adjúntala en Streamlit o con `--ghidra-export ghidra.json` o `--ida-export ida.json`. El adaptador importa JSON normalizado y comprueba el SHA-256 contra la muestra original o la copia adjunta. El límite por exportación es de 2 MiB y todas las listas son opcionales. Los offsets de archivo son enteros decimales y las direcciones se expresan como texto hexadecimal. Las cadenas se cotejan con los bytes del binario.
-
-```json
-{
-  "sha256": "<SHA-256 del archivo analizado>",
-  "imports": [{"module": "KERNEL32.dll", "name": "VirtualAlloc", "address": "0x401020"}],
-  "functions": [{"name": "entry", "address": "0x401000"}],
-  "strings": [{"value": "lab.example.test", "file_offset": 512}],
-  "xrefs": [{"from": "0x401000", "to": "0x401020"}]
-}
-```
-
-Para analizar una captura guardada, ejecuta `python -m src.main run --profile lite --evidence-file captura.pcapng` o selecciónala en **Registros SOC** en Streamlit. Se admiten PCAP, PCAPNG y logs de texto, JSON, JSONL o CSV de hasta 25 MiB. La ingesta analiza hasta 5000 paquetes por defecto, agrega bytes declarados por flujo y muestra el resumen redactado en **Privacidad**. La inspección DNS y HTTP cubre mensajes completos disponibles en un paquete. En HTTP se conservan el método, el host, una ruta generalizada y la familia del User-Agent.
-
-Usa `create_runtime` con el perfil del estado e inicializa el catálogo. Si la configuración del proveedor es inválida, el runtime permite continuar sin inferencia. Cada agente devuelve un nuevo `SecurityState` con los hallazgos, controles y artefactos correspondientes.
-
-```python
-from src.agents.cloud_sec_agent import run_cloud_sec
-from src.agents.report_agent import run_report
-from src.runtime.dependencies import create_runtime
-from src.runtime.profile_manager import load_profile
-from src.state.security_state import SecurityState
-
-
-def report_iac(state: SecurityState, content: str, filename: str) -> str:
-    profile = load_profile(state["profile"])
-    runtime = create_runtime(profile)
-    runtime.store.seed_baseline_controls()
-    reviewed = run_cloud_sec(state, runtime, filename=filename, source=content)
-    return run_report(reviewed, runtime)["artifacts"]["final_report_md"]
-```
-
-`run_red_team()` revisa cabeceras e inventarios HTTP ya capturados. El inventario acepta líneas como `GET /metrics 200`. `run_blue_team()` acepta eventos de texto o JSON por línea y genera artefactos Sigma/YARA cuando encuentra las señales correspondientes. Pasa los eventos con `logs=` para conservar la correlación por fuente en memoria. `run_ai_safety()` revisa el contexto saneado y `run_grc()` consolida los hallazgos y las referencias normativas. El modelo recibe observaciones resumidas y redactadas, con los límites de contexto y recuperación del perfil.
-
-### Auditoría de exportaciones con Red Team
-
-En Streamlit abre **Red Team**, indica el alcance autorizado (por ejemplo, `192.0.2.0/28`) y el activo del informe (por ejemplo, `192.0.2.10`). Pega un hallazgo por línea o incorpora archivos de un mismo formato. Pulsa **Analizar hallazgos** y descarga el informe o los artefactos de la sesión. La IP delimita el informe y no se usa para abrir conexiones. Cambiar una entrada oculta los resultados anteriores.
-
-El formato `findings` acepta texto UTF-8 de hasta 500 caracteres por línea. Usa descripciones depuradas y omite credenciales, cookies y datos personales. Las reglas de clasificación por palabras clave asignan un tema por línea y una prioridad fija de revisión. Divide las observaciones que abarquen varios controles. El texto importado sigue pendiente de verificación incluso si declara un hallazgo confirmado. El informe propone una acción y la evidencia necesaria para cerrar cada observación. Las entradas sin coincidencia requieren revisión manual.
-
-Desde la raíz del proyecto, con el entorno virtual activo, prueba los datos ficticios incluidos.
-
-```powershell
-python -m src.main red-team --scope tests/fixtures/red_team/scope.json --input nmap 192.0.2.10 tests/fixtures/red_team/services.xml --input har app.example.test tests/fixtures/red_team/web.har
-python -m src.main red-team --scope tests/fixtures/red_team/scope.json --input findings 192.0.2.10 tests/fixtures/red_team/notes.txt
-python -m src.main check_kali_tools
-python -m pytest -q tests/test_red_team_audit.py
-```
-
-Cada `--input` indica formato, activo y archivo local UTF-8. Se admiten hasta 12 archivos de 4 MiB y 2.000 registros cada uno. Para revisar la integridad con WSL añade `--distro kali-linux` al primer comando. Los bytes pasan por stdin a SHA-256 y, para HAR e inventarios AD, a la comprobación de tipo de jq. El análisis de contenido se hace en Python. Las rutas montadas como `/mnt/c/...` se traducen en Windows.
-
-- El alcance obligatorio admite IP, CIDR, host exacto o URL exacta. Un host incluye sus rutas y puertos, sin subdominios implícitos. Una URL restringe esquema, puerto y ruta. Un activo rechazado impide publicar el lote. El perfil `recon` importa evidencia existente. `audit` también identifica valores CORS comprobados en la captura. Se rechaza `exploit`.
-- El lector `nmap` admite XML, texto con cabecera de host y formato grepeable. Se requiere un único activo por archivo. Los lectores `nxc` y `smbclient` conservan inventario básico y ciertos códigos de rechazo, sin identificar usuarios. Para los recursos SMB se esperan columnas separadas por |. Los formatos `bloodhound`, `rusthound` y `sharphound` aceptan el mismo esquema JSON por dominio con `meta.type` y `data[].Properties.domain`, sin ZIP. `curl` acepta cabeceras de respuesta, `har` y `caido-har` aceptan entradas HAR, `gobuster` requiere una URL base y `katana` acepta URLs o JSONL. `sqlmap`, `xsstrike` y `metasploit` solo reconocen algunos avisos textuales pendientes de verificación. No se ejecutan herramientas de evaluación contra destinos.
-- `check_kali_tools` comprueba SHA-256 local y en WSL, además de jq. Solo el diagnóstico con `--install-jq --scope RUTA` y una política `audit` con `auto_install` en `true` puede solicitar jq si falta, vía APT y sudo no interactivo. El diagnóstico JSON registra las comprobaciones e instalación. Requiere permisos preexistentes. El análisis normal nunca instala paquetes.
-- Cada sesión en `outputs/red_team/` contiene `report.md`, `report.json`, `facts.json`, `purple.json` y `manifest.json` con las huellas de los cuatro archivos. El manifiesto comprueba integridad frente a una copia de confianza. Conserva aparte los originales y protege los informes, que incluyen activos, rutas, versiones y argumentos de verificación.
-
-En Python, `src.agents.red_team_agent.analyze_exports(policy, inputs)` devuelve fuentes y hechos. Usa `src.red_team.reporting.to_blue_case(facts)` para obtener un `CaseEvidence` compatible con `render_case_report((case,))`. Para incorporar hallazgos al flujo de Reporte llama a `run_red_team(state, runtime, policy=policy, inputs=inputs)`. El parámetro opcional `scorer` de `analyze_exports` recibe únicamente tipo, estado, número de fuentes distintas y prioridad inicial. Debe devolver un entero de 0 a 100.
-
-### Laboratorio de revisión de evidencias
-
-En **Red Team**, usa el alcance y activo `192.0.2.10`. Selecciona `nmap`, pega el contenido de `tests/fixtures/red_team/services.txt` y carga `services.xml` y `services.gnmap` del mismo directorio. Tras analizar, pregunta «¿Qué discrepancias hay?» o «¿Qué consta sobre el puerto 443?». La interfaz conserva los hechos en sesión mientras no cambien las entradas. La consulta usa filtros locales por palabras clave. La CLI vuelve a leer las entradas y omite la publicación cuando recibe `--question`.
-
-```powershell
-$lab = "tests/fixtures/red_team"
-python -m src.main red-team --scope "$lab/scope.json" `
-  --input nmap 192.0.2.10 "$lab/services.txt" `
-  --input nmap 192.0.2.10 "$lab/services.gnmap" `
-  --question "¿Qué discrepancias hay?"
-```
-
-Los ejemplos sintéticos discrepan sobre TCP/80. Los registros idénticos de TCP/443 se consolidan con sus referencias. Los hashes acreditan la identidad de los bytes revisados, sin probar que dos originales sean independientes. El motor recoge CVE expresas en notas, avisos compatibles y el atributo de salida de scripts XML de puerto. Una referencia puede incluir una negación o una corrección. La aplicabilidad requiere cotejar el inventario de parches. Los mapeos de [descubrimiento de servicios](https://attack.mitre.org/techniques/T1046/) y [cuentas de dominio](https://attack.mitre.org/techniques/T1087/002/) orientan la revisión de telemetría, sin reconstruir una intrusión a partir del inventario.
+**SovereignSec AI** es software propietario. Este repositorio se comparte
+únicamente con fines de evaluación técnica y demostración. No se autoriza su
+uso comercial, copia ni redistribución sin permiso escrito del autor. Consulta
+el archivo [LICENSE](LICENSE) para más detalles.
