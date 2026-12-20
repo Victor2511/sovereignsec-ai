@@ -3,6 +3,7 @@
 from hashlib import sha256
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
 SPEC = {
     "repo": "intfloat/multilingual-e5-small", "folder": "model", "license": "MIT",
@@ -19,9 +20,18 @@ def local_encoder():
     return shared_model(PROJECT_ROOT / Path(folder).expanduser())
 
 
+_load_lock = Lock()
+
+
 @lru_cache(maxsize=1)
-def shared_model(folder: Path):
+def _cached_model(folder: Path):
     return E5(folder)
+
+
+def shared_model(folder: Path):
+    # lru_cache por sí solo permite dos cargas simultáneas en el primer acceso.
+    with _load_lock:
+        return _cached_model(folder)
 
 
 def verified(folder: Path, name: str) -> bytes:
@@ -60,9 +70,13 @@ class E5:
                                             providers=["CPUExecutionProvider"])
 
     def encode(self, text: str, *, passage: bool) -> list[float]:
+        tokens = self.tokenizer.encode(("passage: " if passage else "query: ") + text)
+        return self.encode_tokens(tokens)
+
+    def encode_tokens(self, tokens) -> list[float]:
+        """Reutiliza la tokenización ya comprobada por el llamador."""
         import numpy as np
 
-        tokens = self.tokenizer.encode(("passage: " if passage else "query: ") + text)
         feed = {"input_ids": np.asarray([tokens.ids], dtype=np.int64),
                 "attention_mask": np.asarray([tokens.attention_mask], dtype=np.int64),
                 "token_type_ids": np.asarray([tokens.type_ids], dtype=np.int64)}

@@ -38,7 +38,7 @@ def test_token_limit(monkeypatch):
     model.tokenizer.encode.return_value.ids = range(512)
     monkeypatch.setattr(e5, "local_encoder", lambda: model)
     assert ReportQuality().run(Recommendations(texts=("texto",)), CTX).decisions == ("limited",)
-    model.encode.assert_not_called()
+    model.encode_tokens.assert_not_called()
 
 
 def test_invalid_head(tmp_path, monkeypatch):

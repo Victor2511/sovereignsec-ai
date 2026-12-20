@@ -35,19 +35,20 @@ def test_optional_report_quality(tmp_path, monkeypatch, profile, available):
     monkeypatch.setattr("src.agents.red_team_agent.review_http_snapshot", lambda *a, **kw: rows)
     model = Mock()
     model.tokenizer.encode.return_value.ids = range(4)
-    model.encode.return_value = [0.] * 384
+    model.encode_tokens.return_value = [0.] * 384
     if not available:
-        model.encode.side_effect = ImportError("privado")
+        model.encode_tokens.side_effect = ImportError("privado")
     monkeypatch.setattr(e5, "local_encoder", lambda: model)
     default = run_red_team(state, AgentRuntime(profile=settings, store=store, llm=None))
     assert key not in default["artifacts"]
-    model.encode.assert_not_called()
+    model.encode_tokens.assert_not_called()
     monkeypatch.setattr("src.agents._common.load_executor", lambda: executor)
     result = run_red_team(state, AgentRuntime(profile=settings, store=store, llm=None))
     assert result["findings"] == default["findings"]
     assert {k: v for k, v in result["artifacts"].items() if k != key} == default["artifacts"]
-    model.encode.assert_called_once()
-    assert "persona@" not in str(model.encode.call_args) and "privado" not in str(model.encode.call_args)
+    model.encode_tokens.assert_called_once()
+    model.tokenizer.encode.assert_called_once()
+    assert "persona@" not in str(model.tokenizer.encode.call_args) and "privado" not in str(model.tokenizer.encode.call_args)
     view = skill_report(result["artifacts"], profile, agent="red_team")
     assert SkillReport.model_validate_json(view.model_dump_json()) == view
     assert "privado" not in view.model_dump_json() and "persona@" not in view.model_dump_json()

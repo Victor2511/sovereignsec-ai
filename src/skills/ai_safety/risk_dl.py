@@ -39,7 +39,7 @@ class ClassifyDL(BaseSkill[SafetyText, SafetyReview]):
             model = dl.encoder()
             # Sin truncamiento silencioso del codificador en entradas con muchas subpalabras.
             tokens = model.tokenizer.encode("query: " + payload.sanitized)
-            vector = model.encode(payload.sanitized, passage=False)
+            vector = model.encode_tokens(tokens)
             labels = dl.predict(vector, head)
         except Exception:
             return SafetyReview(outcome="fallback", truncated=payload.truncated)

@@ -63,6 +63,8 @@ La [fase 32](docs/fase-32-evaluacion-pilotos.md) evalúa AI Safety, Blue Team y 
 
 La [fase 33](docs/fase-33-observabilidad-dl.md) añade métricas locales de inferencia, respaldo y latencia por modelo. Ejecuta `python -m scripts.check_dl_observability` para probar los tres pilotos en un registro temporal o `python -m src.observability.metrics --dl` para consultar la auditoría local.
 
+La [fase 34](docs/fase-34-optimizacion-dl.md) evita cargas simultáneas del mismo E5 y cálculos repetidos dentro de cada lote. Ejecuta `python -m scripts.benchmark_dl` para medir los tres pilotos con entradas sintéticas.
+
 Ejecuta estos comandos desde la raíz del proyecto.
 
 ```powershell

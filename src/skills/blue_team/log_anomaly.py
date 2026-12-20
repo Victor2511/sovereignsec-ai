@@ -50,7 +50,9 @@ class LogAnomaly(BaseSkill[Windows, Anomalies]):
                 from src.intelligence.deep_learning.blue_anomaly import score, weights
 
                 model = weights()
-                scores = tuple(score(row, model) for row in payload.values)
+                # Agrupar solo ventanas idénticas de esta llamada sin cambiar posiciones.
+                errors = {row: score(row, model) for row in dict.fromkeys(payload.values)}
+                scores = tuple(errors[row] for row in payload.values)
                 threshold = model["threshold"]
             except (ImportError, OSError, ValueError, ArithmeticError, KeyError, TypeError):
                 scores, threshold, unavailable = (), None, True

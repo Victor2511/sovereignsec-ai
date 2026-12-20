@@ -38,7 +38,7 @@ def test_isolated_pilot(tmp_path, monkeypatch, profile, available):
     monkeypatch.setattr("src.agents._common.load_executor", lambda: executor)
     model = factory.return_value
     model.tokenizer.encode.return_value.ids = [1]
-    model.encode.return_value = [0.] * 384
+    model.encode_tokens.return_value = [0.] * 384
     if not available:
         factory.side_effect = RuntimeError("private failure")
     else:

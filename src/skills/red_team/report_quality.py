@@ -32,6 +32,7 @@ class ReportQuality(BaseSkill[Recommendations, QualityReview]):
 
     def run(self, payload, context):
         results = []
+        decisions = {}  # Solo durante este informe, como máximo 32 entradas.
         model = None
         failed = False
         for text in payload.texts:
@@ -41,6 +42,8 @@ class ReportQuality(BaseSkill[Recommendations, QualityReview]):
                 results.append("missing")
             elif failed:
                 results.append("unavailable")
+            elif text in decisions:
+                results.append(decisions[text])
             else:
                 try:
                     from src.intelligence.deep_learning import red_quality as dl
@@ -49,10 +52,10 @@ class ReportQuality(BaseSkill[Recommendations, QualityReview]):
                     if model is None:
                         head = dl.load_head()
                         model = local_encoder()
-                    if len(model.tokenizer.encode("query: " + text).ids) >= 512:
-                        results.append("limited")
-                    else:
-                        results.append(dl.classify(model.encode(text, passage=False), head))
+                    tokens = model.tokenizer.encode("query: " + text)
+                    decisions[text] = ("limited" if len(tokens.ids) >= 512
+                                       else dl.classify(model.encode_tokens(tokens), head))
+                    results.append(decisions[text])
                 except Exception:
                     failed = True
                     results.append("unavailable")

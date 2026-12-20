@@ -41,7 +41,7 @@ def test_empty_and_truncated(monkeypatch):
     assert ClassifyDL().run(SafetyText(sanitized=" "), CTX).outcome == "empty"
     factory.assert_not_called()
     factory.return_value.tokenizer.encode.return_value.ids = [1] * 512
-    factory.return_value.encode.return_value = [0.] * 384
+    factory.return_value.encode_tokens.return_value = [0.] * 384
     assert ClassifyDL().run(SafetyText(sanitized="ejemplo"), CTX).truncated
 
 
