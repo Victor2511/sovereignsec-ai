@@ -13,6 +13,7 @@ from src.skills.blue_team.log_anomaly import Anomalies
 from src.skills.catalog import AgentId, build_registry
 from src.skills.cloud_sec.control_mapping import ControlLinks
 from src.skills.grc.evidence_coverage import Coverage
+from src.skills.red_team.report_quality import QualityReview
 from src.skills.red_team.report_validation import ValidationSummary
 from src.skills.report.validate_references import ReferenceValidation
 from src.skills.semantic import SEMANTIC, Review, caption
@@ -30,6 +31,7 @@ _KEYS = {
     ("ai_safety", "ai_safety.risk_classification"): "ai_safety_risk_classification",
     ("blue_team", "blue_team.evidence_timeline"): "blue_team_evidence_timeline",
     ("cloud_sec", "cloud_sec.control_mapping"): "cloud_sec_control_mapping",
+    ("red_team", "red_team.report_quality_dl"): "red_team_report_quality_dl",
     ("red_team", "red_team.report_validation"): "red_team_report_validation",
     ("grc", "grc.evidence_coverage"): "grc_evidence_coverage",
     ("report", "report.validate_references"): "report_reference_validation",
@@ -37,12 +39,16 @@ _KEYS = {
     **{(agent, "shared.word_count"): f"{agent}_title_word_count" for agent in ("grc", "report")},
 }
 Output = (RedactionSummary | RiskClassification | Timeline | ControlLinks | ValidationSummary
-          | Coverage | ReferenceValidation | Summary | Count | Review | SafetyReview | Anomalies)
+          | Coverage | ReferenceValidation | Summary | Count | Review | SafetyReview | Anomalies | QualityReview)
 Status = Literal["ok", "empty", "skipped", "error"]
 LABELS = {"ok": "Disponible", "empty": "Sin datos", "skipped": "Sin resultado", "error": "Resultado inválido"}
 
 
 def _status(value: Output) -> Status:
+    if isinstance(value, QualityReview):
+        if "unavailable" in value.decisions:
+            return "skipped"
+        return "ok" if value.decisions else "empty"
     if isinstance(value, Anomalies):
         if bool(value.scores) != (value.threshold is not None) or (value.unavailable and value.scores):
             raise ValueError("Resultado de anomalías incoherente.")
@@ -120,7 +126,7 @@ def skill_report(artifacts: dict, profile: ProfileType, *, agent: AgentId | None
     for (owner, skill), key in _KEYS.items():
         if agent is not None and owner != agent:
             continue
-        if key not in artifacts and _REGISTRY.resolve(skill).output_type in (Review, SafetyReview, Anomalies):
+        if key not in artifacts and _REGISTRY.resolve(skill).output_type in (Review, SafetyReview, Anomalies, QualityReview):
             continue
         status, value = "skipped", None
         try:
@@ -148,6 +154,16 @@ def skill_report(artifacts: dict, profile: ProfileType, *, agent: AgentId | None
 
 def describe(row: SkillView) -> str:
     v = row.output
+    if isinstance(v, QualityReview):
+        parts = []
+        for code, label in (("vague", "Precisar acción"), ("missing", "Sin recomendación"),
+                            ("uncertain", "Revisión manual"), ("limited", "Excede límite"),
+                            ("unavailable", "Modelo no disponible")):
+            rows = [str(i) for i, item in enumerate(v.decisions, 1) if item == code]
+            if rows:
+                parts.append(f"{label} en filas {', '.join(rows)}.")
+        return (f"Redacción concreta en {v.decisions.count('specific')} de {len(v.decisions)} filas. "
+                f"Omitidas {v.omitted}. " + " ".join(parts)).strip()
     if isinstance(v, Anomalies):
         if v.unavailable:
             return "Autoencoder no disponible. Se mantienen las reglas."

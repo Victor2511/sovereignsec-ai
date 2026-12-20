@@ -1,4 +1,4 @@
-"""Proyecciones mínimas de documentos para las tres skills de dominio."""
+"""Proyecciones mínimas de documentos para las skills de dominio."""
 
 from collections.abc import Callable
 import csv
@@ -14,6 +14,7 @@ from src.core import SkillContext, SkillRequest
 from src.skills.blue_team.evidence_timeline import EvidenceDates, EvidenceTimeline, Stamp
 from src.skills.blue_team.log_anomaly import LogAnomaly
 from src.skills.cloud_sec.control_mapping import CONTROL_MAP, CloudReferences, ControlMapping
+from src.skills.red_team.report_quality import LIMIT, MAX_CHARS, Recommendations, ReportQuality
 from src.skills.red_team.report_validation import ReportRow, ReportRows, ReportValidation
 from src.state.security_state import Finding
 
@@ -144,4 +145,16 @@ def validate_report(runtime: AgentRuntime, findings: list[Finding], artifacts: d
             ))
         return ReportRows(rows=tuple(rows))
 
+    def recommendations():
+        texts = []
+        for row in findings[:LIMIT]:
+            text = row.get("remediation") or ""
+            if len(text) > MAX_CHARS:
+                texts.append(None)
+                continue
+            clean = runtime.aegisdoc.sanitize(text, sensitivity="internal").sanitized_context
+            texts.append(clean if len(clean) <= MAX_CHARS else None)
+        return Recommendations(texts=tuple(texts), omitted=len(findings) - len(texts))
+
     _apply(runtime, "red_team", ReportValidation.ID, artifacts, prepare)
+    _apply(runtime, "red_team", ReportQuality.ID, artifacts, recommendations)

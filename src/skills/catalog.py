@@ -11,6 +11,7 @@ from .blue_team.evidence_timeline import EvidenceTimeline
 from .blue_team.log_anomaly import LogAnomaly
 from .cloud_sec.control_mapping import ControlMapping
 from .grc.evidence_coverage import EvidenceCoverage
+from .red_team.report_quality import ReportQuality
 from .red_team.report_validation import ReportValidation
 from .registry import SkillRegistry
 from .report.validate_references import ValidateReferences
@@ -24,7 +25,7 @@ AGENTS = get_args(AgentId)
 # Solo se registran clases locales. El YAML nunca elige qué código importar.
 IMPLEMENTATIONS = (
     WordCount, Summarize, EvidenceCoverage, ValidateReferences, SummarizeRedactions, ClassifyRisks,
-    EvidenceTimeline, ControlMapping, ReportValidation, *SEMANTIC, ClassifyDL, LogAnomaly,
+    EvidenceTimeline, ControlMapping, ReportValidation, *SEMANTIC, ClassifyDL, LogAnomaly, ReportQuality,
 )
 
 

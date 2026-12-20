@@ -1,0 +1,66 @@
+{
+  "train": {
+    "vague": [
+      "Mejorar la seguridad en general.",
+      "Tomar las medidas que resulten oportunas.",
+      "Revisar el tema a la brevedad.",
+      "Considerar buenas prácticas del sector.",
+      "Resolver la situación pendiente.",
+      "Hacer lo necesario para garantizar el cumplimiento.",
+      "Dar seguimiento a esta observación.",
+      "Evaluar posibles mejoras al proceso de aprobación.",
+      "Reforzar los controles cuando sea posible.",
+      "Estudiar la conveniencia de cambios en los registros.",
+      "Ensure appropriate safeguards are in place.",
+      "Look into this matter soon.",
+      "Address the issue as needed.",
+      "Improve the overall process.",
+      "Consider adopting best practices.",
+      "Take suitable corrective action."
+    ],
+    "specific": [
+      "Asignar un responsable a cada registro del inventario.",
+      "Guardar el acta firmada en el expediente de cada revisión.",
+      "Programar una copia diaria y documentar su restauración mensual.",
+      "Retirar las cuentas inactivas tras 90 días sin uso.",
+      "Añadir una fecha de vencimiento a cada excepción aprobada.",
+      "Exigir dos firmas para aprobar cada cambio de permisos.",
+      "Registrar la fecha de cierre y el identificador de la solicitud.",
+      "Eliminar los datos personales del informe antes de publicarlo.",
+      "Configurar un aviso siete días antes del vencimiento del certificado.",
+      "Comparar cada mes la lista de accesos con el directorio de personal.",
+      "Archive signed approvals in the case folder.",
+      "Set the retention period to thirty days.",
+      "Require a second reviewer for policy changes.",
+      "Record the backup date in the monthly checklist.",
+      "Disable inactive accounts after three months.",
+      "Send a weekly inventory summary to the service owner."
+    ]
+  },
+  "test": {
+    "vague": [
+      "Atender cuanto antes los problemas detectados.",
+      "Fortalecer la gestión documental.",
+      "La organización debería considerar una solución adecuada.",
+      "Aplicar mejoras en las próximas dos semanas.",
+      "Optimizar la forma en que se gestionan las solicitudes.",
+      "El equipo de calidad debe revisar si hace falta actuar.",
+      "Proceed with the necessary adjustments.",
+      "Update the policy appropriately by Friday.",
+      "Better oversight is recommended.",
+      "Management should investigate possible options."
+    ],
+    "specific": [
+      "Incluir la versión del procedimiento en la portada de cada manual.",
+      "Sustituir los nombres de clientes por códigos en la tabla de resultados.",
+      "Adjuntar al ticket una captura del estado final.",
+      "Bloquear la publicación de actas sin firma.",
+      "Designar un suplente por turno.",
+      "Anotar el motivo de rechazo en el formulario de compras.",
+      "Add a revision history to the handbook.",
+      "Remove email addresses from exported spreadsheets.",
+      "List each supplier's contact in the vendor register.",
+      "Attach a receipt to every expense claim."
+    ]
+  }
+}

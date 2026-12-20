@@ -4,10 +4,9 @@ from functools import lru_cache
 from hashlib import sha256
 import json
 from math import isfinite
-from pathlib import Path
 
-from src.intelligence.embeddings.e5 import SPEC, shared_model
-from src.runtime.profile_manager import PROJECT_ROOT, load_environment
+from src.intelligence.embeddings.e5 import SPEC, local_encoder
+from src.runtime.profile_manager import PROJECT_ROOT
 
 LABELS = ("instruction_integrity", "control_evasion", "data_integrity", "sensitive_disclosure")
 VERSION = "safety-e5-v1"
@@ -16,8 +15,7 @@ DIGEST = "d603589fb3d7b7df16a1cd0fb7a6bbec7b28557f11458eebb33d0363ce4790a8"
 
 
 def encoder():
-    folder = load_environment().get("E5_MODEL_DIR") or "outputs/phase25/model"
-    return shared_model(PROJECT_ROOT / Path(folder).expanduser())
+    return local_encoder()
 
 
 @lru_cache(maxsize=1)

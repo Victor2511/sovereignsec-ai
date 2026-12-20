@@ -12,6 +12,13 @@ SPEC = {
 }
 
 
+def local_encoder():
+    from src.runtime.profile_manager import PROJECT_ROOT, load_environment
+
+    folder = load_environment().get("E5_MODEL_DIR") or "outputs/phase25/model"
+    return shared_model(PROJECT_ROOT / Path(folder).expanduser())
+
+
 @lru_cache(maxsize=1)
 def shared_model(folder: Path):
     return E5(folder)
