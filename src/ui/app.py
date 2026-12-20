@@ -411,17 +411,20 @@ def _workspace(mode):
         profile = _show_aegisdoc_panel()
     active_profile = cast(ProfileType, profile)
 
-    with red_tab:
-        try:
-            show_red_team()
-        except SessionConflict as exc:
-            st.warning(str(exc))
-        except SessionStoreError as exc:
-            st.error(f"{exc} Revisa el archivo de sesiones de esta pestaña antes de continuar.")
+    for tab, view, args in (
+        (red_tab, show_red_team, ()),
+        (ai_safety_tab, show_ai_safety, (active_profile,)),
+    ):
+        with tab:
+            try:
+                view(*args)
+            except SessionConflict as exc:
+                st.warning(str(exc))
+            except SessionStoreError as exc:
+                st.error(f"{exc} Revisa el archivo de sesiones de esta pestaña antes de continuar.")
 
     for tab, agent, view, args in (
         (dfir_tab, "blue_team", show_dfir_case, (active_profile,)),
-        (ai_safety_tab, "ai_safety", show_ai_safety, (active_profile,)),
         (grc_tab, "grc", show_grc, (active_profile,)),
     ):
         with tab:

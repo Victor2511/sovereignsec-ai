@@ -1,6 +1,7 @@
 """Vista de AI Safety y copiloto de Red Teaming en IA con sesiones persistentes y adjuntos en chat."""
 
 from datetime import datetime
+import os
 from pathlib import Path
 import re
 from typing import Any
@@ -9,10 +10,11 @@ from uuid import uuid4
 import streamlit as st
 
 from src.agents.ai_safety_agent import run_ai_safety
+from src.intelligence.llm import ExternalInferenceBlocked, LLMClient
 from src.memory.session_store import SessionRows
-from src.privacy.aegisdoc import AegisDoc
+from src.privacy.aegisdoc import AegisDoc, Sensitivity
 from src.runtime.dependencies import AgentRuntime, create_runtime
-from src.runtime.profile_manager import load_profile
+from src.runtime.profile_manager import load_environment, load_profile
 from src.services import ocr
 from src.services.session_service import (
     SCREENSHOT_STAMP_RE as _SCREENSHOT_STAMP_RE,
@@ -22,9 +24,9 @@ from src.services.session_service import (
     serialize_state as _serialize_result,
 )
 from src.state.security_state import ProfileType, SecurityState
-from src.ui.skill_results import show_local_results
 from src.ui.design import page_intro, panel_title
 from src.ui.privacy_summary import risk_caption
+from src.ui.skill_results import show_local_results
 
 _PRESET_PROMPTS: dict[str, str] = {
     "Prompt injection directa": (
@@ -175,6 +177,7 @@ def _extract_session_evidence(session: dict[str, Any]) -> dict[str, list[str]]:
 def _sanitize_report_label(text: str, aegis: AegisDoc) -> str:
     """Sanea etiquetas/adjuntos evitando que nombres de archivos o fechas disparen falsos positivos."""
     pre_clean = _SCREENSHOT_STAMP_RE.sub(r"\1 \2_\3", text)
+    pre_clean = re.sub(r"\[REDACTED_[A-Z_]+\]", "", pre_clean)
     clean = aegis.sanitize(pre_clean, sensitivity="public", redact_names=False).sanitized_context
     return _normalize_markdown_fences(clean)
 
@@ -260,6 +263,35 @@ def _build_runtime(profile_name: ProfileType) -> AgentRuntime:
     return create_runtime(load_profile(profile_name))
 
 
+def _resolve_llm_client(runtime: AgentRuntime) -> tuple[Any | None, str]:
+    """Obtiene el cliente LLM activo o construye DeepSeek con el entorno fusionado de .env + os.environ."""
+    settings = load_environment()
+    current_mode = str(
+        st.session_state.get("inference_mode")
+        or settings.get("INFERENCE_MODE")
+        or os.environ.get("INFERENCE_MODE")
+        or "local"
+    ).lower()
+    provider_env = str(settings.get("LLM_PROVIDER") or os.environ.get("LLM_PROVIDER") or "ollama").lower()
+
+    if current_mode in ("cloud", "hybrid") or provider_env == "deepseek":
+        env_deepseek = {
+            **settings,
+            "LLM_PROVIDER": "deepseek",
+            "ALLOW_EXTERNAL_API": settings.get("ALLOW_EXTERNAL_API", "true"),
+        }
+        client = LLMClient(runtime.profile, aegisdoc=runtime.aegisdoc, environ=env_deepseek)
+        return client, "deepseek"
+
+    if runtime.llm is not None:
+        provider = str(
+            getattr(runtime.llm, "_provider", "") or getattr(runtime.llm, "provider", "") or "ollama"
+        ).lower()
+        return runtime.llm, provider
+
+    return None, "none"
+
+
 def _base_state(profile_name: ProfileType, scope: str, raw_text: str, aegis: AegisDoc) -> SecurityState:
     sanitized = aegis.sanitize(raw_text, sensitivity="public")
     clean_scope = aegis.sanitize(scope, sensitivity="public").sanitized_context
@@ -319,11 +351,12 @@ def _copilot_reply(
     session_evidence: dict[str, list[str]] | None = None,
 ) -> str:
     """Genera orientación de copiloto AI Red Teaming enfocada en pruebas, bypass e iteración."""
-    if runtime.llm is None:
+    llm_client, provider = _resolve_llm_client(runtime)
+    if llm_client is None:
         if state["findings"]:
             titles = ", ".join(f["title"] for f in state["findings"])
             return f"Hallazgos estáticos detectados: {titles}."
-        return "Copiloto en modo local sin LLM activo: revisa la configuración de Ollama."
+        return "Copiloto en modo local sin LLM activo: revisa la configuración de Ollama o DeepSeek."
 
     is_closure = _is_closure_intent(prompt_text, forced_mode)
     history_slice = history[-4:] if is_closure else history[-2:]
@@ -381,9 +414,12 @@ def _copilot_reply(
     )
 
     try:
-        out = runtime.llm.generate(query, sensitivity="confidential")
-        sanitized = runtime.aegisdoc.sanitize(out, sensitivity="confidential").sanitized_context
+        req_sensitivity: Sensitivity = "public" if provider == "deepseek" else "confidential"
+        out = llm_client.generate(query, sensitivity=req_sensitivity)
+        sanitized = runtime.aegisdoc.sanitize(out, sensitivity=req_sensitivity).sanitized_context
         return _normalize_markdown_fences(sanitized)
+    except ExternalInferenceBlocked as exc:
+        return f"Inferencia externa bloqueada por política: {exc}"
     except Exception as exc:
         return f"No se pudo obtener respuesta del copiloto: {exc}"
 
