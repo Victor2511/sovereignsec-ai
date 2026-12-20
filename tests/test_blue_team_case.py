@@ -859,7 +859,7 @@ def test_report_prioritizes_memory_by_plugin_and_correlates_without_mixing_indic
 
 @pytest.fixture
 def blue_sessions(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.ui.dfir._BLUE_SESSIONS_PATH", tmp_path / "sessions.json")
+    monkeypatch.setattr("src.memory.session_store.DATA_DIR", tmp_path / "data")
 
 
 def test_streamlit_case_chat_retains_focus_and_can_clear(blue_sessions):
@@ -920,10 +920,14 @@ def test_streamlit_network_follows_chat_and_history_alone_has_no_packets(blue_se
     assert "No hay una captura de red activa" in restored.session_state["dfir_history"][-1][1].text
     app.button(key="dfir_del_chat").click().run()
     assert not app.exception and "dfir_sources" not in app.session_state
+    assert any("conflicto de sesión" in w.value for w in app.warning)
+    reopened = AppTest.from_string(script, default_timeout=15).run()
+    assert reopened.session_state["dfir_sessions"][first] == restored.session_state["dfir_sessions"][first]
 
 
 @pytest.mark.parametrize("sources", [("network",), ("sample",), ("memory",), ("network", "sample", "memory")])
-def test_streamlit_active_case_report_download_and_preview(sources, monkeypatch, blue_sessions):
+def test_streamlit_active_case_report_download_and_preview(sources, tmp_path, monkeypatch, blue_sessions):
+    monkeypatch.chdir(tmp_path)
     names = {"network": "capture.pcapng", "sample": "sample.exe", "memory": "dump.mem"}
     case = []
     for source in sources:
@@ -935,9 +939,9 @@ def test_streamlit_active_case_report_download_and_preview(sources, monkeypatch,
     downloads = {}
     download_button = st.download_button
 
-    def record_download(label, data, file_name, mime, *, key=None):
+    def record_download(label, data, file_name, mime, *, key=None, **kwargs):
         downloads[key] = (label, data, file_name, mime)
-        return download_button(label, data, file_name, mime, key=key)
+        return download_button(label, data, file_name, mime, key=key, **kwargs)
 
     monkeypatch.setattr(st, "download_button", record_download)
     path = Path(__file__).resolve().parents[1] / "src" / "ui" / "app.py"
@@ -1132,6 +1136,7 @@ def test_streamlit_registers_local_dump_and_runs_only_requested_plugin(tmp_path,
 
 
 def test_streamlit_keeps_memory_diagnostic_in_download_with_zero_observations(tmp_path, monkeypatch, blue_sessions):
+    monkeypatch.chdir(tmp_path)
     image = tmp_path / "fixture.mem"
     image.write_bytes(b"fixture")
     monkeypatch.setenv("DFIR_LOCAL_ROOT", str(tmp_path))
@@ -1140,9 +1145,9 @@ def test_streamlit_keeps_memory_diagnostic_in_download_with_zero_observations(tm
     original_download = st.download_button
     downloads = {}
 
-    def record(label, data, file_name, mime, *, key=None):
+    def record(label, data, file_name, mime, *, key=None, **kwargs):
         downloads[key] = data
-        return original_download(label, data, file_name, mime, key=key)
+        return original_download(label, data, file_name, mime, key=key, **kwargs)
 
     monkeypatch.setattr(st, "download_button", record)
     app = AppTest.from_file(Path(__file__).resolve().parents[1] / "src" / "ui" / "app.py", default_timeout=20).run()

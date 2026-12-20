@@ -6,6 +6,8 @@ from pathlib import Path
 import streamlit as st
 
 from src.runtime.profile_manager import load_environment, load_profile
+from src.intelligence.llm.provider import deepseek_config
+from src.intelligence.llm.routing import mode_for
 
 
 def _icon(svg: str) -> str:
@@ -26,8 +28,7 @@ def masthead() -> None:
               <rect x="3" y="4" width="18" height="13" rx="2"/>
               <path d="M12 17v4M7 21h10"/>
             </svg>""")
-    local = load_environment().get("LLM_PROVIDER", "ollama") == "ollama"
-    provider = "Modelo local" if local else "Proveedor externo"
+    provider = {"local": "Ollama local", "cloud": "DeepSeek", "hybrid": "Híbrido"}[mode_for(load_environment())]
     st.html(f"""
         <div class="ss-top">
           <div class="ss-brand">
@@ -55,18 +56,27 @@ def panel_title(icon: str, title: str) -> None:
 def profile_details(profile: str) -> None:
     settings = load_environment()
     config = load_profile(profile, environ=settings)
-    local = settings.get("LLM_PROVIDER", "ollama") == "ollama"
+    mode = mode_for(settings)
+    local = mode != "cloud"
     name = config.default_ollama_model if local else settings.get("EXTERNAL_API_MODEL", "")
+    if not local:
+        try:
+            _, name = deepseek_config(settings)
+        except ValueError:
+            name = "Revisar configuración de DeepSeek"
     chip = _icon("""<svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none"
                 stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
                 <rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/>
                 <path d="M9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>
               </svg>""")
     tokens = f"{config.max_context_tokens:,}".replace(",", " ")
+    detail = f"Ollama · {tokens} tokens de contexto" if local else "API externa · solo material público"
+    if mode == "hybrid":
+        detail = "Ollama privado · DeepSeek para notas públicas"
     st.html(f"""
         <div class="ss-model">
           <div>{chip}Modelo configurado</div>
           <strong>{escape(name or 'Sin definir')}</strong>
-          <small>{'Ollama · ' if local else ''}{tokens} tokens de contexto</small>
+          <small>{detail}</small>
         </div>
     """)

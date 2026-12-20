@@ -7,11 +7,78 @@ Plataforma autónoma y soberana de ciberseguridad ofensiva, defensiva (SOC), seg
 - **`PROFILE=lite`**: Ejecución secuencial estricta, menor consumo de memoria y modelos compactos para equipos ligeros.
 
 ## Inicio Rápido
+
+El [chat por agente](docs/chat-por-agente.md) permite conversar con DeepSeek desde cada pestaña. La [guía de proveedores](docs/ollama-deepseek.md) cubre el selector global y la revisión conjunta en GRC Líder.
+
+En Linux con Bash y uv, sigue la [guía de Debian, WSL y Canaima](docs/fase-35-linux.md). Para una instalación nueva desde la raíz del proyecto, ejecuta
+
+```bash
+bash scripts/linux.sh setup --dl
+bash scripts/linux.sh check
+bash scripts/linux.sh ui
+```
+
+### Instalación con pip
+
 1. Copia `.env.example` a `.env` y ajusta `PROFILE` y tus modelos locales en Ollama.
 2. Instala dependencias: `pip install -r requirements.txt`
 3. Ejecuta las pruebas base: `pytest`
 
+Consulta el [cierre de la migración](docs/fase-10-cierre.md) para revisar las rutas compatibles, los resultados de las pruebas y las limitaciones.
+
 ## Consola y CLI
+
+Consulta el [catálogo de skills de la fase 11](docs/fase-11-catalogo-skills.md) con `python -m src.skills`. El comando muestra las implementaciones registradas, las asignaciones y los permisos efectivos por agente y perfil sin ejecutar las skills.
+
+La [fase 12](docs/fase-12-skills-grc-report.md) añade dos comprobaciones locales en ambos perfiles. GRC indica qué referencias carecen de evidencia registrada. Report avisa sobre identificadores y referencias vacíos o repetidos. Los avisos permiten continuar con el informe.
+
+La [fase 13](docs/fase-13-privacidad-ia.md) añade las estadísticas de redacción de Aegis y la clasificación de riesgos de AI Safety. Streamlit muestra los recuentos por categoría y la severidad máxima del último análisis. Ambas skills se ejecutan localmente en lite y full.
+
+La [fase 14](docs/fase-14-skills-documentales.md) completa la integración de los siete agentes. Las tres skills nuevas guardan en `state["artifacts"]` la cronología de registros de Blue Team, las correspondencias de controles de Cloud Sec y la revisión de campos documentales de Red Team. Los informes Markdown mantienen su formato.
+
+La [auditoría documental de la fase 9](docs/fase-9-observabilidad.md) es local y está desactivada por defecto. Consulta su estado y las métricas guardadas con `python -m src.observability.metrics`.
+
+El [clasificador documental opcional](docs/fase-7-deep-learning.md) está desactivado por defecto. Consulta su estado con `python -m src.main classify-document --profile full`. La [fase 8](docs/fase-8-entrenamiento-documental.md) permite reproducir el entrenamiento sintético en CPU. Los pesos experimentales quedan fuera del MVP.
+
+La [fase 15](docs/fase-15-calibracion-documental.md) amplía el corpus sintético, compara las dos versiones sobre los mismos documentos y calibra las puntuaciones con una partición independiente. Ejecuta `python -m scripts.train_document_v2` con las dependencias opcionales instaladas para reproducir el experimento. El modelo queda en evaluación.
+
+La [fase 16](docs/fase-16-integridad.md) combina cambios independientes de sesiones locales, avisa de conflictos de edición y conserva los hallazgos con identificadores repetidos. Cada rama paralela puede retirar sus propios artefactos. La persistencia usa `filelock`, incluido en las dependencias del proyecto.
+
+La [fase 17](docs/fase-17-resultados-skills.md) permite añadir resultados al informe con `python -m src.main run --skills` o exportarlos con `python -m src.main run --skills json > skills.json`. Abre el JSON en **GRC Líder → Consultar resultados de skills de otra ejecución**. Aegis, AI Safety y GRC también permiten descargar sus resultados locales.
+
+La [fase 18](docs/fase-18-observabilidad-avanzada.md) correlaciona el grafo, los agentes y las skills con una traza local por ejecución. La auditoría sigue desactivada por defecto. Incluye rotación, retención y recuento de descartes. Consulta las últimas trazas con `python -m src.observability.metrics --recent 5` y selecciona una mediante `--trace ID`.
+
+La [fase 19](docs/fase-19-automatizacion-calidad.md) añade instalaciones reproducibles con `uv.lock` y verificaciones de GitHub Actions para Windows. Se comprueban la instalación base y el extra `dl`, las dependencias, Ruff, la suite completa, la CLI y Streamlit. La instalación habitual con pip sigue disponible.
+
+La [fase 20](docs/fase-20-evaluacion-rag.md) compara la recuperación original con la reordenación léxica opcional `RAG_MODE=hybrid`. Se mantiene `legacy` por defecto para preservar la cobertura en consultas difíciles. Ambos modos comparten el índice actual. Ejecuta `python -m scripts.evaluate_rag` para comparar ambos perfiles en colecciones temporales.
+
+La [fase 21](docs/fase-21-fuentes-documentales.md) registra las fuentes del BOE y Gretel AI en un manifiesto. Recupera los originales locales con `python -m scripts.verify_sources --download` y verifica las huellas sin red con `python -m scripts.verify_sources`.
+
+La [fase 22](docs/fase-22-dataset-documental-v3.md) prepara 2.298 ejemplos de clasificación y 618 extractos normativos por separado. Ejecuta `python -m scripts.build_document_v3` tras verificar las fuentes. El proceso no entrena modelos ni modifica el índice activo.
+
+La [fase 23](docs/fase-23-clasificador-documental-v3.md) entrena y calibra v3 con `python -m scripts.train_document_v3`. El piloto sigue desactivado tras comparar las tres versiones en 63 casos nuevos y 128 históricos.
+
+La [fase 24](docs/fase-24-documentos-reales.md) compara v3 con dos variantes entrenadas con documentos reales. El piloto equilibrado acierta 5 de 12 casos externos frente a 3 de v3 y sigue desactivado.
+
+La [fase 25](docs/fase-25-corpus-multilingue.md) reúne 200 documentos reales y compara E5 y MiniLM multilingües con los vectores léxicos. E5 acierta 24/32 en español y 51/56 en inglés. La evaluación permanece fuera del MVP.
+
+La [fase 26](docs/fase-26-rag-e5.md) añade `RAG_MODE=e5` y `RAG_MODE=e5_hybrid` con una colección GRC independiente. Ejecuta `python -m scripts.evaluate_rag_e5 --download --keep-index` para preparar el piloto. Se conserva `legacy` por defecto.
+
+La [fase 26.1](docs/fase-26-1-semantica-grc-report.md) incorpora cuatro skills opcionales de revisión semántica para GRC y Report. Se habilitan por separado en `config/skills.yaml`. Ejecuta `python -m scripts.check_semantic_skills` para verificar E5 local sin cambiar permisos.
+
+La [fase 27](docs/fase-27-ai-safety.md) incorpora la clasificación multietiqueta opcional de AI Safety con E5 local. Ejecuta `python -m scripts.check_ai_safety --demo` para ver las 32 predicciones de prueba sin cambiar permisos.
+
+La [fase 29](docs/fase-29-anomalias-blue-team.md) incorpora un autoencoder local opcional para Blue Team, desactivado por defecto. Ejecuta `python -m scripts.check_blue_anomaly --demo` para ver dos ventanas de eventos sintéticos sin modificar la configuración.
+
+La [fase 31](docs/fase-31-calidad-red-team.md) añade la revisión opcional de la claridad de las medidas correctivas de Red Team con E5 local. Ejecuta `python -m scripts.check_red_quality --demo` para comparar las 20 decisiones con las etiquetas esperadas.
+
+La [fase 32](docs/fase-32-evaluacion-pilotos.md) evalúa AI Safety, Blue Team y Red Team en una sola ejecución local. Usa `python -m scripts.evaluate_pilots` para ver las métricas por tarea o añade `--json` para obtener el informe estructurado.
+
+La [fase 33](docs/fase-33-observabilidad-dl.md) añade métricas locales de inferencia, respaldo y latencia por modelo. Ejecuta `python -m scripts.check_dl_observability` para probar los tres pilotos en un registro temporal o `python -m src.observability.metrics --dl` para consultar la auditoría local.
+
+La [fase 34](docs/fase-34-optimizacion-dl.md) evita cargas simultáneas del mismo E5 y cálculos repetidos dentro de cada lote. Ejecuta `python -m scripts.benchmark_dl` para medir los tres pilotos con entradas sintéticas.
+
+La [fase 35](docs/fase-35-linux.md) incorpora un lanzador para Linux, validado en Debian 13.5 bajo WSL, y amplía la configuración de CI a Windows y Ubuntu. La validación nativa de Canaima queda para la fase 36.
 
 Ejecuta estos comandos desde la raíz del proyecto.
 
@@ -117,28 +184,25 @@ La opción `--native-upx` de la CLI (o `DFIR_NATIVE_UPX=1` en el servidor de Str
 
 Para analizar una captura guardada, ejecuta `python -m src.main run --profile lite --evidence-file captura.pcapng` o selecciónala en **Registros SOC** en Streamlit. Se admiten PCAP, PCAPNG y logs de texto, JSON, JSONL o CSV de hasta 25 MiB. La ingesta analiza hasta 5000 paquetes por defecto, agrega bytes declarados por flujo y muestra el resumen redactado en **Privacidad**. La inspección DNS y HTTP cubre mensajes completos disponibles en un paquete. En HTTP se conservan el método, el host, una ruta generalizada y la familia del User-Agent.
 
-Construye un `AgentRuntime` con el perfil del estado, un `ChromaStore` inicializado con el catálogo y un `LLMClient` del mismo perfil. Cada agente devuelve un nuevo `SecurityState` con los hallazgos, controles y artefactos correspondientes.
+Usa `create_runtime` con el perfil del estado e inicializa el catálogo. Si la configuración del proveedor es inválida, el runtime permite continuar sin inferencia. Cada agente devuelve un nuevo `SecurityState` con los hallazgos, controles y artefactos correspondientes.
 
 ```python
-from src.agents._common import AgentRuntime
 from src.agents.cloud_sec_agent import run_cloud_sec
 from src.agents.report_agent import run_report
-from src.memory.chroma_store import ChromaStore
-from src.runtime.llm_client import LLMClient
+from src.runtime.dependencies import create_runtime
 from src.runtime.profile_manager import load_profile
 from src.state.security_state import SecurityState
 
 
 def report_iac(state: SecurityState, content: str, filename: str) -> str:
     profile = load_profile(state["profile"])
-    store = ChromaStore(profile=profile)
-    store.seed_baseline_controls()
-    runtime = AgentRuntime(profile=profile, store=store, llm=LLMClient(profile))
+    runtime = create_runtime(profile)
+    runtime.store.seed_baseline_controls()
     reviewed = run_cloud_sec(state, runtime, filename=filename, source=content)
     return run_report(reviewed, runtime)["artifacts"]["final_report_md"]
 ```
 
-`run_red_team()` revisa cabeceras e inventarios HTTP ya capturados. El inventario acepta líneas como `GET /metrics 200`. `run_blue_team()` acepta eventos de texto o JSON por línea y genera artefactos Sigma/YARA cuando encuentra las señales correspondientes. Pasa los eventos con `logs=` para conservar la correlación por fuente en memoria. `run_ai_safety_grc()` revisa el contexto saneado y recupera referencias normativas. El modelo recibe observaciones resumidas y redactadas, con los límites de contexto y recuperación del perfil.
+`run_red_team()` revisa cabeceras e inventarios HTTP ya capturados. El inventario acepta líneas como `GET /metrics 200`. `run_blue_team()` acepta eventos de texto o JSON por línea y genera artefactos Sigma/YARA cuando encuentra las señales correspondientes. Pasa los eventos con `logs=` para conservar la correlación por fuente en memoria. `run_ai_safety()` revisa el contexto saneado y `run_grc()` consolida los hallazgos y las referencias normativas. El modelo recibe observaciones resumidas y redactadas, con los límites de contexto y recuperación del perfil.
 
 ### Auditoría de exportaciones con Red Team
 

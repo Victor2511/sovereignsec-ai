@@ -1,17 +1,14 @@
 """Grafo de análisis pasivo y consolidación de informes para ambos perfiles."""
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from itertools import zip_longest
+from dataclasses import dataclass, replace
 from pathlib import PureWindowsPath
-from typing import Literal, NotRequired, cast
+from typing import Literal, cast
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langsmith import tracing_context
 
-from src.agents._common import AgentRuntime
 from src.agents.aegis_agent import run_aegis_agent
 from src.agents.ai_safety_agent import run_ai_safety
 from src.agents.blue_team_agent import run_blue_team
@@ -19,10 +16,15 @@ from src.agents.cloud_sec_agent import run_cloud_sec
 from src.agents.grc_agent import run_grc
 from src.agents.red_team_agent import run_red_team
 from src.agents.report_agent import run_report
-from src.memory.chroma_store import ChromaStore
-from src.privacy.aegisdoc import AegisDoc
-from src.runtime.llm_client import LLMClient
-from src.runtime.profile_manager import RuntimeProfile, load_profile
+from src.core import BaseAgent
+from src.graph.nodes import parallel_node
+from src.graph.reducers import join_nodes
+from src.intelligence.llm.routing import DocumentRoute, mode_for
+from src.services.public_llm import MAX_CHARS, public_client
+from src.intelligence.rag import retrieve_controls
+from src.observability.tracing import observe
+from src.runtime.dependencies import AgentRuntime, create_runtime
+from src.runtime.profile_manager import load_environment, load_profile
 from src.state.security_state import ProfileType, SecurityState
 from src.tools.pcap_ingestor import CAPTURE_SUFFIXES
 
@@ -48,22 +50,6 @@ class Evidence:
     filename: str = "manifest.yaml"
 
 
-class _ParallelState(SecurityState):
-    red_team_result: NotRequired[SecurityState]
-    blue_team_result: NotRequired[SecurityState]
-    cloud_sec_result: NotRequired[SecurityState]
-    ai_safety_result: NotRequired[SecurityState]
-
-
-def create_runtime(profile: RuntimeProfile) -> AgentRuntime:
-    aegisdoc = AegisDoc()
-    try:
-        llm = LLMClient(profile, aegisdoc=aegisdoc)
-    except ValueError:
-        llm = None
-    return AgentRuntime(profile=profile, store=ChromaStore(profile=profile), llm=llm, aegisdoc=aegisdoc)
-
-
 def _initial_state(target_scope: str, profile: ProfileType) -> SecurityState:
     return {
         "session_id": uuid4().hex,
@@ -80,46 +66,6 @@ def _initial_state(target_scope: str, profile: ProfileType) -> SecurityState:
     }
 
 
-def _parallel_node(name: str, run_agent: Callable[[SecurityState], SecurityState]):
-    def run(state: SecurityState) -> dict[str, SecurityState]:
-        return {f"{name}_result": run_agent(state)}
-
-    return run
-
-
-def _join_nodes(names: list[str], top_k: int):
-    def merge(state: _ParallelState) -> dict:
-        original_artifacts = state["artifacts"]
-        findings = {finding["id"]: finding for finding in state["findings"]}
-        artifacts = dict(original_artifacts)
-        errors = list(state["errors"])
-        redactions = list(state["redaction_log"])
-        controls = [state["retrieved_controls"]]
-        sensitive = state["contains_sensitive_data"]
-        results = cast(dict[str, SecurityState], state)
-        for name in names:
-            result = results[f"{name}_result"]
-            findings.update((finding["id"], finding) for finding in result["findings"])
-            artifacts.update(
-                (key, value) for key, value in result["artifacts"].items() if original_artifacts.get(key) != value
-            )
-            errors.extend(result["errors"])
-            redactions.extend(result["redaction_log"])
-            controls.append(result["retrieved_controls"])
-            sensitive |= result["contains_sensitive_data"]
-        interleaved = [item for group in zip_longest(*controls) for item in group if item is not None]
-        return {
-            "findings": list(findings.values()),
-            "artifacts": artifacts,
-            "errors": list(dict.fromkeys(errors)),
-            "redaction_log": list(dict.fromkeys(redactions)),
-            "contains_sensitive_data": sensitive,
-            "retrieved_controls": list(dict.fromkeys(interleaved))[:top_k],
-        }
-
-    return merge
-
-
 def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGraph:
     """Registra nodos especializados y compila el flujo para el perfil del runtime."""
     graph = StateGraph(SecurityState)
@@ -131,7 +77,10 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
         capture = evidence.kind == "logs" and PureWindowsPath(evidence.filename).suffix.lower() in CAPTURE_SUFFIXES
         context = runtime.aegisdoc.sanitize(evidence.text, sensitivity="forensic" if capture else "public")
         runtime.store.seed_baseline_controls()
-        controls = runtime.store.query_controls(_BASELINE_QUERIES[evidence.kind])[:runtime.profile.rag_top_k]
+        controls = retrieve_controls(
+            runtime.store, _BASELINE_QUERIES[evidence.kind],
+            aegisdoc=runtime.aegisdoc, top_k=runtime.profile.rag_top_k,
+        )
         return {
             **context.as_state_update(),
             "target_scope": scope.sanitized_context,
@@ -143,10 +92,10 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
                 *(f"Evidencia · {entry}" for entry in context.redaction_log),
                 *(["Evidencia · resumen forense saneado durante la ingesta"] if capture else []),
             ],
-            "retrieved_controls": [runtime.aegisdoc.sanitize(control).sanitized_context for control in controls],
+            "retrieved_controls": controls,
         }
 
-    domain_agents: dict[str, Callable[[SecurityState], SecurityState]] = {
+    domain_agents: dict[str, BaseAgent] = {
         "red_team": lambda state: run_red_team(
             state, runtime, snapshot=state["sanitized_context"] if evidence.kind == "http" else "",
         ),
@@ -178,9 +127,9 @@ def build_workflow(runtime: AgentRuntime, evidence: Evidence) -> CompiledStateGr
             batch = names[start:start + capacity]
             barrier = f"merge_{batch[-1]}"
             for name in batch:
-                graph.add_node(name, _parallel_node(name, domain_agents[name]))
+                graph.add_node(name, parallel_node(name, domain_agents[name]))
                 graph.add_edge(previous, name)
-            graph.add_node(barrier, _join_nodes(batch, runtime.profile.rag_top_k))
+            graph.add_node(barrier, join_nodes(batch, runtime.profile.rag_top_k))
             graph.add_edge(batch, barrier)
             previous = barrier
 
@@ -196,6 +145,8 @@ def run_workflow(
     *,
     profile: ProfileType | None = None,
     runtime: AgentRuntime | None = None,
+    public_notes: bool = False,
+    document_analysis: bool = False,
 ) -> SecurityState:
     """Ejecuta una auditoría local y devuelve únicamente el estado público del grafo."""
     if not target_scope.strip() or not evidence.text.strip():
@@ -207,11 +158,31 @@ def run_workflow(
     elif profile is not None and runtime.profile.name != profile:
         raise ValueError("El perfil solicitado debe coincidir con el perfil del runtime.")
 
-    scope = runtime.aegisdoc.sanitize(target_scope, sensitivity="public")
-    state = _initial_state(scope.sanitized_context, runtime.profile.name)
-    state["redaction_log"] = [f"Alcance · {entry}" for entry in scope.redaction_log]
-    graph = build_workflow(runtime, evidence)
-    with tracing_context(enabled=False):
-        return cast(SecurityState, graph.invoke(state, config={
+    if public_notes or document_analysis:
+        if evidence.kind != "notes" or len(evidence.text) > MAX_CHARS:
+            raise ValueError("Solo se admiten notas públicas de hasta 6000 caracteres.")
+        settings = load_environment()
+        mode = mode_for(settings)
+        if mode != "local" and public_notes:
+            checked = runtime.aegisdoc.sanitize(evidence.text, sensitivity="public")
+            if not checked.contains_sensitive_data:
+                _, _, client = public_client("deepseek", profile=runtime.profile.name, environ=settings)
+                runtime = replace(runtime, llm=None,
+                                  document_route=DocumentRoute(client, checked.sanitized_context, "deepseek"))
+        if mode == "cloud":
+            runtime = replace(runtime, llm=None)
+        if runtime.document_route is None and mode != "cloud" and runtime.llm is not None:
+            clean = runtime.aegisdoc.sanitize(evidence.text, sensitivity="internal")
+            runtime = replace(runtime, document_route=DocumentRoute(runtime.llm, clean.sanitized_context, "ollama"))
+
+    with observe("workflow", runtime.profile.name) as outcome, tracing_context(enabled=False):
+        scope = runtime.aegisdoc.sanitize(target_scope, sensitivity="public")
+        state = _initial_state(scope.sanitized_context, runtime.profile.name)
+        state["redaction_log"] = [f"Alcance · {entry}" for entry in scope.redaction_log]
+        graph = build_workflow(runtime, evidence)
+        result = cast(SecurityState, graph.invoke(state, config={
             "max_concurrency": runtime.profile.max_concurrent_agents,
         }))
+        if result["errors"]:
+            outcome.status = "degraded"
+        return result

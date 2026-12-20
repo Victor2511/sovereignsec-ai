@@ -1,0 +1,198 @@
+[
+  {
+    "dst_ip": "192.0.2.1",
+    "dst_port": 443
+  },
+  {
+    "dst_ip": "192.0.2.2",
+    "dst_port": 443,
+    "bytes_out": 4200
+  },
+  {
+    "dst_ip": "192.0.2.3",
+    "dst_port": 80,
+    "bytes_out": 6500
+  },
+  {
+    "dst_ip": "192.0.2.4",
+    "dst_port": 53,
+    "bytes_out": 12000
+  },
+  {
+    "dst_ip": "192.0.2.5",
+    "dst_port": 443,
+    "bytes_out": 32000
+  },
+  {
+    "dst_ip": "192.0.2.6",
+    "dst_port": 443,
+    "bytes_out": 1200
+  },
+  {
+    "dst_ip": "192.0.2.1",
+    "dst_port": 80,
+    "bytes_out": 4200
+  },
+  {
+    "dst_ip": "192.0.2.2",
+    "dst_port": 53,
+    "bytes_out": 6500
+  },
+  {
+    "dst_ip": "192.0.2.3",
+    "dst_port": 443,
+    "bytes_out": 12000
+  },
+  {
+    "dst_ip": "192.0.2.4",
+    "dst_port": 443,
+    "bytes_out": 32000
+  },
+  {
+    "dst_ip": "192.0.2.5",
+    "dst_port": 80
+  },
+  {
+    "dst_ip": "192.0.2.6",
+    "dst_port": 53,
+    "bytes_out": 4200
+  },
+  {
+    "dst_ip": "192.0.2.1",
+    "dst_port": 443,
+    "bytes_out": 6500
+  },
+  {
+    "dst_ip": "192.0.2.2",
+    "dst_port": 443,
+    "bytes_out": 12000
+  },
+  {
+    "dst_ip": "192.0.2.3",
+    "dst_port": 80,
+    "bytes_out": 32000
+  },
+  {
+    "dst_ip": "192.0.2.4",
+    "dst_port": 53,
+    "bytes_out": 1200
+  },
+  {
+    "dst_ip": "192.0.2.5",
+    "dst_port": 443,
+    "bytes_out": 4200
+  },
+  {
+    "dst_ip": "192.0.2.6",
+    "dst_port": 443,
+    "bytes_out": 6500
+  },
+  {
+    "dst_ip": "192.0.2.1",
+    "dst_port": 80,
+    "bytes_out": 12000
+  },
+  {
+    "dst_ip": "192.0.2.2",
+    "dst_port": 53,
+    "bytes_out": 32000
+  },
+  {
+    "dst_ip": "192.0.2.3",
+    "dst_port": 443
+  },
+  {
+    "dst_ip": "192.0.2.4",
+    "dst_port": 443,
+    "bytes_out": 4200
+  },
+  {
+    "dst_ip": "192.0.2.5",
+    "dst_port": 80,
+    "bytes_out": 6500
+  },
+  {
+    "dst_ip": "192.0.2.6",
+    "dst_port": 53,
+    "bytes_out": 12000
+  },
+  {
+    "dst_ip": "192.0.2.1",
+    "dst_port": 443,
+    "bytes_out": 32000
+  },
+  {
+    "dst_ip": "192.0.2.2",
+    "dst_port": 443,
+    "bytes_out": 1200
+  },
+  {
+    "dst_ip": "192.0.2.3",
+    "dst_port": 80,
+    "bytes_out": 4200
+  },
+  {
+    "dst_ip": "192.0.2.4",
+    "dst_port": 53,
+    "bytes_out": 6500
+  },
+  {
+    "dst_ip": "192.0.2.5",
+    "dst_port": 443,
+    "bytes_out": 12000
+  },
+  {
+    "dst_ip": "192.0.2.6",
+    "dst_port": 443,
+    "bytes_out": 32000
+  },
+  {
+    "dst_ip": "192.0.2.1",
+    "dst_port": 80
+  },
+  {
+    "dst_ip": "192.0.2.2",
+    "dst_port": 53,
+    "bytes_out": 4200
+  },
+  {
+    "dst_ip": "192.0.2.3",
+    "dst_port": 443,
+    "bytes_out": 8000000
+  },
+  {
+    "dst_ip": "192.0.2.4",
+    "dst_port": 443,
+    "bytes_out": 12000
+  },
+  {
+    "dst_ip": "192.0.2.5",
+    "dst_port": 80,
+    "bytes_out": 32000
+  },
+  {
+    "dst_ip": "192.0.2.6",
+    "dst_port": 53,
+    "bytes_out": 1200
+  },
+  {
+    "dst_ip": "192.0.2.1",
+    "dst_port": 443,
+    "bytes_out": 4200
+  },
+  {
+    "dst_ip": "192.0.2.2",
+    "dst_port": 443,
+    "bytes_out": 6500
+  },
+  {
+    "dst_ip": "192.0.2.3",
+    "dst_port": 80,
+    "bytes_out": 12000
+  },
+  {
+    "dst_ip": "192.0.2.4",
+    "dst_port": 53,
+    "bytes_out": 32000
+  }
+]

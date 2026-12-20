@@ -3,10 +3,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import io
 import json
-import os
-from pathlib import Path
 import re
-import shutil
 from uuid import uuid4
 
 import streamlit as st
@@ -22,18 +19,20 @@ except ImportError:  # pragma: no cover
     pytesseract = None
 
 from src.agents.red_team_agent import analyze_buffers
+from src.intelligence.llm.routing import mode_for
+from src.memory.session_store import SessionConflict
 from src.red_team.advisor import ask_red_team_copilot
 from src.red_team.reporting import render_bundle
 from src.red_team.scope import ScopePolicy
 from src.red_team.tools import FORMATS
 from src.runtime.llm_client import LLMClient
 from src.runtime.profile_manager import load_environment, load_profile
+from src.services.ocr import configure_tesseract
+from src.services.public_llm import public_client
+from src.services.session_service import SessionService
 from src.ui.design import page_intro, panel_title
 
 _CONTEXT_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "nmap", "xml", "json", "txt", "log", "md", "csv"]
-_SESSIONS_PATH = Path("data/red_team_sessions.json")
-_MAX_STORED_SESSIONS = 30
-
 _NOISE_LINE_RE = re.compile(
     r"^(?:"
     r"[-=*_~`#|>+]{1,12}$"
@@ -67,41 +66,14 @@ def _new_session_record(
 
 
 def _write_sessions_file(sessions: dict[str, dict]) -> None:
-    """Crea el directorio y el JSON si no existen y guarda de forma atómica."""
-    _SESSIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    ordered = sorted(
-        sessions.items(),
-        key=lambda kv: kv[1].get("updated_at", ""),
-        reverse=True,
-    )[:_MAX_STORED_SESSIONS]
-    trimmed = dict(ordered)
-    tmp_path = _SESSIONS_PATH.with_suffix(".json.tmp")
-    tmp_path.write_text(
-        json.dumps({"version": 1, "sessions": trimmed}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    tmp_path.replace(_SESSIONS_PATH)
+    try:
+        SessionService("red_team").save_recent(sessions)
+    except SessionConflict as exc:
+        st.warning(f"No se guardaron los cambios. {exc}")
 
 
 def _load_or_init_disk_sessions() -> dict[str, dict]:
-    """Carga el JSON de sesiones o lo crea inicializado si todavía no existe."""
-    if not _SESSIONS_PATH.exists():
-        initial = _new_session_record("Sesión inicial Red Team")
-        sessions = {initial["id"]: initial}
-        _write_sessions_file(sessions)
-        return sessions
-
-    try:
-        raw = json.loads(_SESSIONS_PATH.read_text(encoding="utf-8"))
-        if isinstance(raw, dict) and isinstance(raw.get("sessions"), dict) and raw["sessions"]:
-            return raw["sessions"]
-    except Exception:
-        pass
-
-    initial = _new_session_record("Sesión inicial Red Team")
-    sessions = {initial["id"]: initial}
-    _write_sessions_file(sessions)
-    return sessions
+    return SessionService("red_team").load_recent(_new_session_record)
 
 
 def _sync_session_to_ui(session: dict) -> None:
@@ -117,7 +89,7 @@ def _ensure_sessions_state() -> tuple[dict[str, dict], str]:
     if "red_sessions" not in st.session_state:
         disk_sessions = _load_or_init_disk_sessions()
         st.session_state["red_sessions"] = disk_sessions
-        latest_id = max(disk_sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+        latest_id = SessionService.most_recent(disk_sessions)
         st.session_state["red_active_session_id"] = latest_id
 
     sessions: dict[str, dict] = st.session_state["red_sessions"]
@@ -127,7 +99,7 @@ def _ensure_sessions_state() -> tuple[dict[str, dict], str]:
 
     active_id = st.session_state.get("red_active_session_id", "")
     if active_id not in sessions:
-        active_id = max(sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+        active_id = SessionService.most_recent(sessions)
         st.session_state["red_active_session_id"] = active_id
 
     if not st.session_state.get("red_hydrated", False):
@@ -152,7 +124,8 @@ def _delete_active_chat() -> None:
     sessions, active_id = _ensure_sessions_state()
     if len(sessions) <= 1:
         fresh = _new_session_record("Sesión inicial Red Team")
-        st.session_state["red_sessions"] = {fresh["id"]: fresh}
+        sessions.clear()
+        sessions[fresh["id"]] = fresh
         st.session_state["red_active_session_id"] = fresh["id"]
         st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
         _sync_session_to_ui(fresh)
@@ -160,7 +133,7 @@ def _delete_active_chat() -> None:
         return
 
     sessions.pop(active_id, None)
-    next_id = max(sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+    next_id = SessionService.most_recent(sessions)
     st.session_state["red_active_session_id"] = next_id
     st.session_state["red_generation"] = st.session_state.get("red_generation", 0) + 1
     _sync_session_to_ui(sessions[next_id])
@@ -173,6 +146,7 @@ def _persist_session_meta(scope: str, target: str) -> None:
     new_scope = scope.strip()
     new_target = target.strip()
     if rec.get("scope") != new_scope or rec.get("target") != new_target:
+        st.session_state.pop("red_report_bundle", None)
         rec["scope"] = new_scope
         rec["target"] = new_target
         rec["updated_at"] = _now_iso()
@@ -201,35 +175,10 @@ def _persist_turn(user_msg: str, bot_msg: str, scope: str, target: str) -> None:
 
 
 def _configure_tesseract() -> str | None:
-    """Ubica el binario de Tesseract en Windows o PATH y configura pytesseract."""
-    if pytesseract is None:
-        return None
-
-    candidates: list[Path] = []
-    env_cmd = os.environ.get("TESSERACT_CMD", "").strip()
-    if env_cmd:
-        candidates.append(Path(env_cmd))
-
-    which_cmd = shutil.which("tesseract")
-    if which_cmd:
-        candidates.append(Path(which_cmd))
-
-    candidates.extend(
-        [
-            Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
-            Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
-        ]
-    )
-
-    for candidate in candidates:
-        if candidate.is_file():
-            pytesseract.pytesseract.tesseract_cmd = str(candidate)
-            return str(candidate)
-    return None
+    return configure_tesseract(pytesseract)
 
 
 def _extract_image_ocr(raw_bytes: bytes) -> str:
-    """Extrae texto de una imagen usando Tesseract si está disponible."""
     if Image is None or pytesseract is None:
         return ""
     if not _configure_tesseract():
@@ -255,7 +204,6 @@ def _extract_image_ocr(raw_bytes: bytes) -> str:
 
 
 def _summarize_nmap_text(raw_text: str, max_chars: int = 7500) -> str:
-    """Condensa salidas largas de Nmap preservando host, puertos abiertos, versiones y scripts."""
     lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
     open_ports = [ln for ln in lines if re.match(r"^\d+/(tcp|udp|sctp)\s+open\b", ln, re.I)]
     script_lines = [ln for ln in lines if ln.startswith(("|", "|_"))]
@@ -278,7 +226,6 @@ def _summarize_nmap_text(raw_text: str, max_chars: int = 7500) -> str:
 
 
 def _condense_chat_prompt(prompt: str) -> str:
-    """Si el mensaje incluye una salida extensa de Nmap o nxc, la resume antes de enviarla al LLM."""
     open_matches = len(re.findall(r"^\d+/(?:tcp|udp|sctp)\s+open\b", prompt, re.M | re.I))
     if len(prompt) > 4500 or ("Nmap scan report for " in prompt and open_matches >= 3):
         return _summarize_nmap_text(prompt)
@@ -331,12 +278,11 @@ def _summarize_context_file(uploaded_file) -> str:
 
 
 def _extract_clean_findings_from_history(history: list[tuple[str, str]], max_items: int = 24) -> str:
-    """Extrae líneas técnicas sustantivas del historial del chat evitando ruido Markdown o comandos sueltos."""
     cleaned_items: list[str] = []
     seen: set[str] = set()
 
     for user_msg, bot_msg in history[-8:]:
-        if bot_msg.startswith("No se pudo consultar el modelo local"):
+        if bot_msg.startswith("No se pudo consultar"):
             continue
 
         user_first = user_msg.splitlines()[0].strip() if user_msg.strip() else ""
@@ -375,7 +321,6 @@ def _extract_clean_findings_from_history(history: list[tuple[str, str]], max_ite
 
 
 def _build_report_bundle(scope_raw: str, target_raw: str, notes: str, pasted: str, fmt: str):
-    """Genera el paquete de reporte de hallazgos de forma similar al flujo defensivo."""
     clean_scope = scope_raw.strip() or target_raw.strip() or "192.0.2.0/24"
     assets = tuple(a.strip() for a in clean_scope.split(",") if a.strip()) or ("192.0.2.0/24",)
     policy = ScopePolicy(profile="audit", assets=assets)
@@ -485,6 +430,7 @@ def show_red_team() -> None:
                 height=75,
             )
             if st.button("Generar reporte", type="primary", key="red_build_report", icon=":material/summarize:"):
+                st.session_state.pop("red_report_bundle", None)
                 try:
                     with st.spinner("Consolidando hallazgos y generando reporte..."):
                         r_asset, r_facts, r_files = _build_report_bundle(scope, target, r_notes, r_paste, r_fmt)
@@ -548,7 +494,7 @@ def show_red_team() -> None:
                 st.markdown(display_prompt)
 
             with st.chat_message("assistant"):
-                with st.status("Copiloto Red Team (`pentest-coder`) trabajando...", expanded=True) as status:
+                with st.status("Copiloto Red Team trabajando...", expanded=True) as status:
                     st.write("Extrayendo contexto de archivos/capturas y preparando el prompt...")
                     attachment_summary = (
                         "\n\n".join(_summarize_context_file(f) for f in context_files)
@@ -556,20 +502,47 @@ def show_red_team() -> None:
                     )
                     current_asset = effective_target or effective_scope
                     settings = load_environment()
-                    st.write("Consultando modelo local en Ollama...")
+                    use_deepseek = (
+                        settings.get("LLM_PROVIDER", "ollama").strip().lower() == "deepseek"
+                        and settings.get("ALLOW_EXTERNAL_API", "false").strip().lower() == "true"
+                    )
                     try:
-                        llm = LLMClient(load_profile("full", environ=settings), environ=settings, timeout=180.0)
-                        reply = ask_red_team_copilot(
-                            llm,
-                            scope_prefix + _condense_chat_prompt(prompt),
-                            asset=current_asset,
-                            facts=[],
-                            attachment_summary=attachment_summary,
-                            history=history,
-                        )
+                        if use_deepseek:
+                            _, model_name, llm = public_client(
+                                "deepseek", profile="full", environ=settings
+                            )
+                            st.write(f"Consultando DeepSeek ({model_name})...")
+                            reply = ask_red_team_copilot(
+                                llm,
+                                scope_prefix + _condense_chat_prompt(prompt),
+                                asset=current_asset,
+                                facts=[],
+                                attachment_summary=attachment_summary,
+                                history=history,
+                                sensitivity="public",
+                            )
+                        else:
+                            if mode_for(settings) == "cloud":
+                                raise ValueError("El chat de casos queda reservado al modelo local.")
+                            st.write("Consultando modelo local en Ollama...")
+                            llm = LLMClient(
+                                load_profile("full", environ=settings),
+                                environ=settings,
+                                timeout=180.0,
+                            )
+                            reply = ask_red_team_copilot(
+                                llm,
+                                scope_prefix + _condense_chat_prompt(prompt),
+                                asset=current_asset,
+                                facts=[],
+                                attachment_summary=attachment_summary,
+                                history=history,
+                                sensitivity="internal",
+                            )
                         status.update(label="Análisis completado", state="complete", expanded=False)
                     except Exception as exc:
-                        reply = f"No se pudo consultar el modelo local (`pentest-coder`): {exc}"
+                        provider_label = "DeepSeek" if use_deepseek else "Ollama (`pentest-coder`)"
+                        reply = f"No se pudo consultar {provider_label}: {exc}"
                         status.update(label="Error durante el procesamiento", state="error", expanded=False)
                 st.markdown(reply)
 

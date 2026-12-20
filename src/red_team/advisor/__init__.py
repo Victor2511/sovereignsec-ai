@@ -5,6 +5,7 @@ import ipaddress
 import re
 import unicodedata
 
+from src.privacy.aegisdoc import Sensitivity
 from src.red_team.advisor.tactical import TacticalSuggestion, build_tactical_plan
 from src.red_team.correlation import Fact
 from src.red_team.tools.inventory import declared_cves
@@ -141,6 +142,7 @@ def ask_red_team_copilot(
     facts: list[Fact] | None = None,
     attachment_summary: str = "",
     history: list[tuple[str, str]] | None = None,
+    sensitivity: Sensitivity = "internal",
 ) -> str:
     """Consulta a pentest-coder (u otro LLM configurado) usando LLMClient.generate."""
     fact_list = facts or []
@@ -159,7 +161,7 @@ def ask_red_team_copilot(
     if history:
         valid_turns = [
             (u, a) for u, a in history[-3:]
-            if not a.startswith("No se pudo consultar el modelo local")
+            if not a.startswith(("No se pudo consultar el modelo local", "No se pudo consultar DeepSeek"))
         ]
         if valid_turns:
             context_lines.append(
@@ -173,4 +175,4 @@ def ask_red_team_copilot(
         + "\n".join(context_lines)
         + f"\n\nConsulta:\n{question.strip()}"
     )
-    return llm.generate(prompt, sensitivity="internal")
+    return llm.generate(prompt, sensitivity=sensitivity)

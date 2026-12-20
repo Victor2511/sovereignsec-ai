@@ -1,0 +1,1 @@
+"""Capacidades documentales compartidas."""

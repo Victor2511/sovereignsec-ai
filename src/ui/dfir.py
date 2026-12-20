@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from types import SimpleNamespace
 from uuid import uuid4
 
 import streamlit as st
@@ -17,9 +16,13 @@ from src.agents.blue_team_case import (
     memory_plugins_for_question,
     render_case_report,
 )
+from src.intelligence.llm import LLMClient
+from src.intelligence.llm.routing import mode_for, private_settings
+from src.memory.session_store import SessionConflict
 from src.privacy.aegisdoc import AegisDoc
-from src.runtime.llm_client import LLMClient
 from src.runtime.profile_manager import load_environment, load_profile
+from src.services.blue_team.history import hydrate_answer as _hydrate_answer, serialize_answer as _serialize_answer
+from src.services.session_service import SessionService
 from src.tools.capture_forensics import analyze_capture
 from src.tools.dfir_evidence import EvidenceBuilder, clean_text
 from src.tools.dfir_native import tool_inventory
@@ -40,39 +43,11 @@ from src.tools.sample_forensics import MAX_YARA_BYTES, analyze_sample
 from src.tools.sample_intelligence import sample_hash_inventory
 from src.ui.design import page_intro, panel_title
 
-_BLUE_SESSIONS_PATH = Path("data/blue_team_sessions.json")
-_MAX_BLUE_SESSIONS = 30
 _CASE_KEYS = ("dfir_sources", "dfir_disk", "dfir_upload", "dfir_memory_attempts")
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _serialize_answer(answer) -> dict:
-    if isinstance(answer, dict):
-        return {
-            "text": str(answer.get("text", "")),
-            "mode": str(answer.get("mode", "field")),
-            "focus_pid": answer.get("focus_pid"),
-        }
-    return {
-        "text": getattr(answer, "text", str(answer)),
-        "mode": getattr(answer, "mode", "field"),
-        "focus_pid": getattr(answer, "focus_pid", None),
-    }
-
-
-def _hydrate_answer(payload) -> SimpleNamespace:
-    if isinstance(payload, SimpleNamespace):
-        return payload
-    if isinstance(payload, dict):
-        return SimpleNamespace(
-            text=str(payload.get("text", "")),
-            mode=str(payload.get("mode", "field")),
-            focus_pid=payload.get("focus_pid"),
-        )
-    return SimpleNamespace(text=str(payload), mode="field", focus_pid=None)
 
 
 def _new_blue_session(title: str = "Caso forense #1", mode: str = "auto") -> dict:
@@ -89,41 +64,14 @@ def _new_blue_session(title: str = "Caso forense #1", mode: str = "auto") -> dic
 
 
 def _write_blue_sessions(sessions: dict[str, dict]) -> None:
-    """Crea el directorio y el JSON si no existen y guarda de forma atómica."""
-    _BLUE_SESSIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    ordered = sorted(
-        sessions.items(),
-        key=lambda kv: kv[1].get("updated_at", ""),
-        reverse=True,
-    )[:_MAX_BLUE_SESSIONS]
-    trimmed = dict(ordered)
-    tmp_path = _BLUE_SESSIONS_PATH.with_suffix(".json.tmp")
-    tmp_path.write_text(
-        json.dumps({"version": 1, "sessions": trimmed}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    tmp_path.replace(_BLUE_SESSIONS_PATH)
+    try:
+        SessionService("blue_team").save_recent(sessions)
+    except SessionConflict as exc:
+        st.warning(f"No se guardaron los cambios. {exc}")
 
 
 def _load_or_init_blue_sessions() -> dict[str, dict]:
-    """Carga el JSON de sesiones Blue Team o lo crea inicializado si no existe."""
-    if not _BLUE_SESSIONS_PATH.exists():
-        initial = _new_blue_session("Caso forense inicial")
-        sessions = {initial["id"]: initial}
-        _write_blue_sessions(sessions)
-        return sessions
-
-    try:
-        raw = json.loads(_BLUE_SESSIONS_PATH.read_text(encoding="utf-8"))
-        if isinstance(raw, dict) and isinstance(raw.get("sessions"), dict) and raw["sessions"]:
-            return raw["sessions"]
-    except Exception:
-        pass
-
-    initial = _new_blue_session("Caso forense inicial")
-    sessions = {initial["id"]: initial}
-    _write_blue_sessions(sessions)
-    return sessions
+    return SessionService("blue_team").load_recent(lambda: _new_blue_session("Caso forense inicial"))
 
 
 def _resolve_session_id(sessions: dict[str, dict], candidate: object, fallback_id: str) -> str:
@@ -157,7 +105,7 @@ def _ensure_blue_sessions_state() -> tuple[dict[str, dict], str]:
     if "dfir_sessions" not in st.session_state:
         disk = _load_or_init_blue_sessions()
         st.session_state["dfir_sessions"] = disk
-        latest_id = max(disk.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+        latest_id = SessionService.most_recent(disk)
         st.session_state["dfir_active_session_id"] = latest_id
 
     sessions: dict[str, dict] = st.session_state["dfir_sessions"]
@@ -167,7 +115,7 @@ def _ensure_blue_sessions_state() -> tuple[dict[str, dict], str]:
 
     active_id = st.session_state.get("dfir_active_session_id", "")
     if active_id not in sessions:
-        active_id = max(sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+        active_id = SessionService.most_recent(sessions)
         st.session_state["dfir_active_session_id"] = active_id
 
     if not st.session_state.get("dfir_hydrated", False):
@@ -178,7 +126,6 @@ def _ensure_blue_sessions_state() -> tuple[dict[str, dict], str]:
 
 
 def _switch_blue_chat(target_id: object, *, discard: bool = False) -> None:
-    # Mantiene la evidencia solo en memoria de sesión; nunca serializa volcados ni bytes al JSON.
     sessions, current_active = _ensure_blue_sessions_state()
     next_id = _resolve_session_id(sessions, target_id, current_active)
 
@@ -211,13 +158,14 @@ def _delete_active_blue_chat() -> None:
     sessions, active_id = _ensure_blue_sessions_state()
     if len(sessions) <= 1:
         fresh = _new_blue_session("Caso forense inicial")
-        st.session_state["dfir_sessions"] = {fresh["id"]: fresh}
+        sessions.clear()
+        sessions[fresh["id"]] = fresh
         _switch_blue_chat(fresh["id"], discard=True)
         _write_blue_sessions(st.session_state["dfir_sessions"])
         return
 
     sessions.pop(active_id, None)
-    next_id = max(sessions.items(), key=lambda kv: kv[1].get("updated_at", ""))[0]
+    next_id = SessionService.most_recent(sessions)
     _switch_blue_chat(next_id, discard=True)
     _write_blue_sessions(sessions)
 
@@ -266,6 +214,23 @@ def _local_root():
     if st.get_option("server.address") in ("127.0.0.1", "::1", "localhost"):
         return None
     raise ForensicInputError("Para abrir rutas locales, inicia Streamlit en 127.0.0.1 o configura DFIR_LOCAL_ROOT.")
+
+
+def _resolve_blue_llm(profile, env_settings: dict[str, str]):
+    selected_mode = str(st.session_state.get("dfir_mode_selector") or st.session_state.get("inference_mode") or mode_for(env_settings)).lower()
+    has_key = bool(env_settings.get("DEEPSEEK_API_KEY", "").strip())
+    allow_ext = env_settings.get("ALLOW_EXTERNAL_API", "false").strip().lower() == "true"
+
+    if selected_mode == "cloud" and has_key:
+        cloud_settings = {**env_settings, "LLM_PROVIDER": "deepseek", "ALLOW_EXTERNAL_API": "true"}
+        return LLMClient(load_profile(profile, environ=cloud_settings), environ=cloud_settings, timeout=60)
+
+    settings = private_settings(env_settings)
+    if settings is None:
+        return None
+    if allow_ext and env_settings.get("LLM_PROVIDER") == "deepseek" and has_key:
+        settings = {**settings, "ALLOW_EXTERNAL_API": "true"}
+    return LLMClient(load_profile(profile, environ=settings), environ=settings, timeout=60)
 
 
 def _run_memory_plugins(case, plugins):
@@ -344,7 +309,7 @@ def show_dfir_case(profile=None) -> None:
                 reverse=True,
             )
         ]
-        s1, s2, s3 = st.columns([3, 1, 1])
+        s1, s2, s3 = st.columns([3, 1, 1], vertical_alignment="center")
         s1.selectbox(
             "Conversaciones Blue Team guardadas",
             options=ordered_ids,
@@ -356,14 +321,8 @@ def show_dfir_case(profile=None) -> None:
             key="dfir_session_selector",
             on_change=_select_blue_chat,
         )
-
-        with s2:
-            st.write("")
-            st.button("Nuevo chat", on_click=_create_new_blue_chat, key="dfir_new_chat", icon=":material/add:")
-
-        with s3:
-            st.write("")
-            st.button("Borrar chat", on_click=_delete_active_blue_chat, key="dfir_del_chat", icon=":material/delete:")
+        s2.button("Nuevo chat", on_click=_create_new_blue_chat, key="dfir_new_chat", icon=":material/add:", width="stretch")
+        s3.button("Borrar chat", on_click=_delete_active_blue_chat, key="dfir_del_chat", icon=":material/delete:", width="stretch")
 
     with st.container(key="blue_panel", border=True):
         with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
@@ -648,12 +607,8 @@ def show_dfir_case(profile=None) -> None:
                     status.write("Verificando plugins de memoria y evidencias del caso...")
                     case = _run_memory_plugins(case, memory_plugins_for_question(question, mode))
                     status.write("Correlacionando hallazgos y preparando respuesta...")
-                    settings = load_environment()
-                    llm = (
-                        LLMClient(load_profile(profile, environ=settings), environ=settings, timeout=5)
-                        if case and settings.get("LLM_PROVIDER", "ollama") == "ollama"
-                        else None
-                    )
+                    env_settings = load_environment()
+                    llm = _resolve_blue_llm(profile, env_settings) if case else None
                     answer = answer_case(
                         case,
                         question,

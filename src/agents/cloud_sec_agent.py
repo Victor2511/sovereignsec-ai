@@ -1,10 +1,13 @@
 """Audita postura de infraestructura sin aplicar ni ejecutar configuraciones."""
 
 from src.agents._common import AgentRuntime
+from src.agents._domain_documents import map_controls
+from src.observability.tracing import document_agent
 from src.state.security_state import SecurityState
 from src.tools.iac_scanner import IaCParseError, scan_iac
 
 
+@document_agent("cloud_sec")
 def run_cloud_sec(
     state: SecurityState, runtime: AgentRuntime, *, filename: str = "manifest.yaml", source: str | None = None,
 ) -> SecurityState:
@@ -23,4 +26,5 @@ def run_cloud_sec(
     )
     if parse_error:
         updated["errors"].append("cloud_sec: documento de infraestructura no interpretable.")
+    map_controls(runtime, findings, updated["artifacts"])
     return updated

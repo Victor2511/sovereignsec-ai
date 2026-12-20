@@ -5,9 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from typing import cast
 
 from src.agents._common import AgentRuntime
+from src.agents._privacy_skills import summarize_redactions
+from src.observability.tracing import document_agent
 from src.state.security_state import Finding, FindingCategory, FindingSeverity, SecurityState
 
 _CANDIDATE_RE = re.compile(
@@ -41,7 +44,7 @@ _NOISE_CANDIDATES = {
 _BANNER_LINE_RE = re.compile(r"^=+\s*ARCHIVO:.*?=+$", re.MULTILINE)
 _MARKER_RE = re.compile(r"^\[[A-Z0-9_]+\]$")
 
-_DECISION_CACHE: dict[str, dict[str, str]] = {}
+_DECISION_CACHE: dict[str, tuple[str, ...]] = {}
 
 
 def _cache_key(text: str, candidates: list[str]) -> str:
@@ -76,11 +79,11 @@ def _llm_classify_candidates(text: str, candidates: list[str], runtime: AgentRun
     """Usa el LLM local (con caché por hash) para decidir qué entidades anonimizar y cuáles conservar."""
     key = _cache_key(text, candidates)
     if key in _DECISION_CACHE:
-        return dict(_DECISION_CACHE[key])
+        return dict(zip(candidates, _DECISION_CACHE[key], strict=True))
 
     decisions: dict[str, str] = {c: _heuristic_classify(c) for c in candidates}
     if runtime.llm is None or not candidates:
-        _DECISION_CACHE[key] = decisions
+        _DECISION_CACHE[key] = tuple(decisions[c] for c in candidates)
         return dict(decisions)
 
     prompt = (
@@ -108,7 +111,7 @@ def _llm_classify_candidates(text: str, candidates: list[str], runtime: AgentRun
     except Exception:
         pass
 
-    _DECISION_CACHE[key] = decisions
+    _DECISION_CACHE[key] = tuple(decisions[c] for c in candidates)
     return dict(decisions)
 
 
@@ -151,6 +154,7 @@ def make_aegis_verifier(runtime: AgentRuntime, source_text: str):
     return verify
 
 
+@document_agent("aegis")
 def run_aegis_agent(
     state: SecurityState,
     runtime: AgentRuntime,
@@ -165,6 +169,7 @@ def run_aegis_agent(
 
     working_text = (raw_text or state.get("sanitized_context") or "").strip()
     if not working_text:
+        summarize_redactions(runtime, (), artifacts)
         artifacts["aegis_agent"] = json.dumps(
             {
                 "mode": "smart",
@@ -191,28 +196,29 @@ def run_aegis_agent(
 
     try:
         classifications = _llm_classify_candidates(scan_text, candidates, runtime)
-    except Exception as exc:
-        errors.append(f"aegis_agent: {exc}")
+    except Exception:
+        errors.append("aegis_agent: clasificación contextual no disponible.")
         classifications = {c: _heuristic_classify(c) for c in candidates}
 
     redacted_entities: list[str] = []
     preserved_entities: list[str] = []
+    contextual_counts: Counter[str] = Counter()
     updated_text = working_text
 
     for cand in candidates:
         label = classifications.get(cand, "technical_term")
-        if label == "pii_person":
-            marker = runtime.aegisdoc._extra_markers.get("person_name", "[REDACTED_PERSON]")
-            updated_text = re.sub(rf"\b{re.escape(cand)}\b", marker, updated_text)
-            redacted_entities.append(f"{cand} -> {marker}")
-        elif label == "pii_address":
-            marker = runtime.aegisdoc._extra_markers.get("address", "[REDACTED_ADDRESS]")
-            updated_text = re.sub(rf"\b{re.escape(cand)}\b", marker, updated_text)
-            redacted_entities.append(f"{cand} -> {marker}")
+        if label in ("pii_person", "pii_address"):
+            category = "person_name" if label == "pii_person" else "address"
+            marker = runtime.aegisdoc._extra_markers[category]
+            updated_text, count = re.subn(rf"\b{re.escape(cand)}\b", marker, updated_text)
+            if count:
+                contextual_counts[category] += count
+                redacted_entities.append(f"{category}: {count}")
         else:
-            preserved_entities.append(f"{cand} ({label})")
+            preserved_entities.append("org_entity" if label == "org_entity" else "technical_term")
 
     base_clean = runtime.aegisdoc.sanitize(updated_text, sensitivity="public")
+    summarize_redactions(runtime, (*contextual_counts.items(), *base_clean.redaction_counts), artifacts)
     final_context = base_clean.sanitized_context
     has_sensitive = bool(
         state.get("contains_sensitive_data")
@@ -254,6 +260,7 @@ def run_aegis_agent(
         ensure_ascii=False,
     )
 
+    runtime.analyze_document("aegis", has_sensitive, artifacts, errors)
     return {
         **state,
         "sanitized_context": final_context,

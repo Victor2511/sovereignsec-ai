@@ -1,0 +1,42 @@
+{
+  "topics": [
+    "servicios bibliotecarios",
+    "gestión de becas",
+    "uso de auditorios",
+    "recogida de residuos"
+  ],
+  "examples": {
+    "politica": [
+      "Se prohíbe ceder los recursos de {tema} a personas no acreditadas.",
+      "Estos principios de {tema} serán de obligado cumplimiento desde el lunes.",
+      "Toda decisión relativa a {tema} exige una justificación documentada.",
+      "La dirección fija en un año el plazo máximo de conservación para los datos de {tema}.",
+      "Las normas de {tema} otorgan prioridad a quienes necesiten asistencia especial.",
+      "La autorización de operaciones de {tema} corresponde exclusivamente a la gerencia."
+    ],
+    "contrato": [
+      "Las partes acuerdan que el importe por {tema} dependerá del número de jornadas.",
+      "El plazo del convenio de {tema} vencerá en diciembre, salvo prórroga expresa.",
+      "El prestador de {tema} facturará al cliente el último día hábil del mes.",
+      "La firma obliga al adjudicatario a garantizar la continuidad de {tema} durante seis meses.",
+      "Ambas entidades se comprometen a financiar por mitades el programa de {tema}.",
+      "A cambio del pago anticipado, el proveedor ofrece una rebaja sobre la tarifa de {tema}."
+    ],
+    "procedimiento": [
+      "En la aplicación de {tema} pulse Nuevo y añada los datos de la persona interesada.",
+      "Consulte la tabla de {tema} y traslade la cifra a la última columna del formulario.",
+      "Para dar de baja una solicitud de {tema}, indique la causa y seleccione Aceptar.",
+      "Reúna las hojas de {tema}. Numérelas y entregue el conjunto al coordinador de zona.",
+      "Si la carpeta de {tema} está vacía, cree un registro antes de continuar.",
+      "Lea las observaciones de {tema}, marque las resueltas y guarde el borrador."
+    ],
+    "informe": [
+      "La comisión de {tema} visitó las sedes y comprobó que dos estaban cerradas.",
+      "El gasto en {tema} cayó un 5 % tras el cambio de proveedor.",
+      "En junio se contabilizaron doce casos de {tema}, cuatro más que en mayo.",
+      "El equipo de evaluación de {tema} documentó una mejora apreciable en los plazos.",
+      "Los datos de {tema} evidencian demoras en la entrega de materiales.",
+      "Concluida la revisión de {tema}, quedaron tres expedientes por resolver."
+    ]
+  }
+}

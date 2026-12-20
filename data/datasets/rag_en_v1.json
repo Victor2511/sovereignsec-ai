@@ -1,0 +1,22 @@
+[
+  {"kind":"english","query":"Who may enter the premises or use company information systems?","expected":["A.5.15"]},
+  {"kind":"english","query":"Assign roles in advance for the incident response team","expected":["A.5.24"]},
+  {"kind":"english","query":"How often should we test that backups can be restored?","expected":["A.8.13"]},
+  {"kind":"english","query":"Set an organization-wide policy on the use of artificial intelligence","expected":["A.2.2"]},
+  {"kind":"english","query":"Assess how AI decisions affect individuals and society","expected":["A.5.2"]},
+  {"kind":"english","query":"Supervise AI systems once they are in production","expected":["A.6.2.6"]},
+  {"kind":"english","query":"Communicate the organization's cybersecurity risk policy","expected":["GV.PO-01"]},
+  {"kind":"english","query":"Manage digital identities and credentials for staff and devices","expected":["PR.AA-01"]},
+  {"kind":"english","query":"Watch network traffic for signs of adverse events","expected":["DE.CM-01"]},
+  {"kind":"english","query":"Check user permissions for each resource on the server","expected":["A01:2025"]},
+  {"kind":"english","query":"Turn off unused features and keep secure configuration baselines","expected":["A02:2025"]},
+  {"kind":"english","query":"Treat third-party content as data and require human review of critical AI actions","expected":["LLM01:2025"]},
+  {"kind":"english","query":"Keep confidential information out of chatbot answers","expected":["LLM02:2025"]},
+  {"kind":"english","query":"Validate and encode model output before forwarding it to downstream services","expected":["LLM05:2025"]},
+  {"kind":"english","query":"What is the train fare to Madrid?","expected":[]},
+  {"kind":"english","query":"When does the academic year end?","expected":[]},
+  {"kind":"english","query":"How should the company calculate employee holiday pay?","expected":[]},
+  {"kind":"english","query":"Which ingredients do I need to bake bread?","expected":[]},
+  {"kind":"english","query":"Where can I renew my passport?","expected":[]},
+  {"kind":"english","query":"What documents are needed to apply for a mortgage?","expected":[]}
+]

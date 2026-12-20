@@ -1,23 +1,24 @@
 """Memoria vectorial persistente con saneamiento previo y búsqueda sin conexión."""
 
-import re
-import unicodedata
-from hashlib import blake2b, sha256
-from itertools import chain, pairwise
+from hashlib import sha256
+import logging
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 import chromadb
 from chromadb.config import Settings
 
+from src.intelligence.embeddings import embed as _embed
+from src.intelligence.rag.ranking import fuse_controls, rank_controls, semantic_controls
+from src.memory.e5_index import E5Index
 from src.privacy.aegisdoc import AegisDoc, Sensitivity
 from src.runtime.profile_manager import PROJECT_ROOT, RuntimeProfile, load_environment, load_profile
 from src.state.security_state import Finding
 
 CollectionName = Literal["semantic_grc", "episodic_findings", "procedural_playbooks"]
+RagMode = Literal["legacy", "hybrid", "e5", "e5_hybrid"]
 _COLLECTIONS: tuple[CollectionName, ...] = ("semantic_grc", "episodic_findings", "procedural_playbooks")
-_VECTOR_SIZE = 1024
-_TOKEN = re.compile(r"[^\W_]+(?:[.-][^\W_]+)*")
 
 # Referencias de las ediciones usadas en los resúmenes propios de este catálogo:
 # https://www.iso.org/standard/27001
@@ -57,28 +58,23 @@ _BASELINE_CONTROLS = (
 )
 
 
-def _embed(text: str) -> list[float]:
-    # El hash de términos y pares de términos es estable entre procesos y no descarga modelos.
-    normalized = unicodedata.normalize("NFKD", text.casefold())
-    words = _TOKEN.findall("".join(char for char in normalized if not unicodedata.combining(char)))
-    vector = [0.0] * _VECTOR_SIZE
-    phrases = (f"{left} {right}" for left, right in pairwise(words))
-    for token in chain(words, phrases):
-        digest = blake2b(token.encode("utf-8"), digest_size=4).digest()
-        bucket = int.from_bytes(digest, "little") % _VECTOR_SIZE
-        vector[bucket] += -1.0 if digest[-1] & 1 else 1.0
-    norm = sum(weight * weight for weight in vector) ** 0.5
-    return [weight / norm for weight in vector] if norm else vector
-
-
 class ChromaStore:
     def __init__(
         self,
         persist_dir: str | Path | None = None,
         *,
         profile: RuntimeProfile | None = None,
+        rag_mode: RagMode | None = None,
+        e5_dir: str | Path | None = None,
     ) -> None:
         settings = load_environment()
+        self._rag_mode = settings.get("RAG_MODE", "legacy") if rag_mode is None else rag_mode
+        if self._rag_mode not in ("legacy", "hybrid", "e5", "e5_hybrid"):
+            raise ValueError("RAG_MODE debe ser legacy, hybrid, e5 o e5_hybrid.")
+        self._e5_dir = e5_dir or settings.get("E5_MODEL_DIR") or "outputs/phase25/model"
+        self._e5 = None
+        self._e5_lock = Lock()
+        self.e5_status = "pending" if self._rag_mode in ("e5", "e5_hybrid") else "disabled"
         if persist_dir is None:
             configured_path = settings.get("CHROMA_PERSIST_DIR", "data/chroma_db").strip()
             if not configured_path:
@@ -126,13 +122,62 @@ class ChromaStore:
 
     def query_controls(self, text: str) -> list[str]:
         """Devuelve hasta rag_top_k controles aptos para SecurityState.retrieved_controls."""
-        return self.query_documents("semantic_grc", text, limit=self._profile.rag_top_k)
+        return self._controls(text, relevant_only=False)
+
+    def query_context_controls(self, text: str) -> list[str]:
+        """Evita completar el contexto de inferencia con candidatos sin respaldo."""
+        return self._controls(text, relevant_only=True)
+
+    def _controls(self, text: str, *, relevant_only: bool) -> list[str]:
+        limit = self._profile.rag_top_k
+        if self._rag_mode == "legacy":
+            return self.query_documents("semantic_grc", text, limit=limit)
+        query = self._aegisdoc.sanitize(text).sanitized_context
+        if not query.strip():
+            return []
+        size = max(32, limit)
+        if self._rag_mode in ("e5", "e5_hybrid"):
+            matches = self._semantic_search(query, size)
+            if matches is not None:
+                ranked = semantic_controls(matches, size)
+                if self._rag_mode == "e5_hybrid":
+                    candidates = self._search("semantic_grc", query, size)
+                    lexical = rank_controls(query, candidates, size, relevant_only=True)
+                    ranked = fuse_controls(query, lexical, ranked, limit)
+                if ranked and not relevant_only:
+                    # La API pública ofrece candidatos. Solo el conjunto filtrado llega al prompt.
+                    ranked = list(dict.fromkeys(ranked + [doc for doc, _ in matches]))
+                return ranked[:limit]
+        candidates = self._search("semantic_grc", query, size)
+        return rank_controls(query, candidates, limit, relevant_only=relevant_only)
+
+    def _semantic_search(self, query, size):
+        with self._e5_lock:
+            if self.e5_status == "fallback":
+                return None
+            try:
+                if self._e5 is None:
+                    folder = PROJECT_ROOT / Path(self._e5_dir).expanduser()
+                    self._e5 = E5Index(self._client, folder)
+                matches = self._e5.search(self._collections["semantic_grc"], query, size)
+                self.e5_status = "ready"
+                return matches
+            except Exception as error:
+                # Los errores del backend opcional pueden incluir rutas o texto de usuario.
+                self.e5_status = "fallback"
+                self._e5 = None
+                logging.getLogger(__name__).warning(
+                    "E5 no disponible (%s). Se usa hybrid en esta instancia.", type(error).__name__)
+                return None
 
     def query_documents(self, collection: CollectionName, text: str, *, limit: int = 3) -> list[str]:
-        source = self._collections[collection]
         if limit < 1:
             raise ValueError("El límite de resultados debe ser positivo.")
         query = self._aegisdoc.sanitize(text).sanitized_context
+        return self._search(collection, query, limit)
+
+    def _search(self, collection: CollectionName, query: str, limit: int) -> list[str]:
+        source = self._collections[collection]
         if not query.strip():
             return []
         count = source.count()

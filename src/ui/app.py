@@ -2,9 +2,7 @@
 
 from io import BytesIO
 import json
-import os
 from pathlib import Path
-import shutil
 import sys
 from typing import Any, cast
 
@@ -16,18 +14,21 @@ if not __package__:
     if project_root not in sys.path:
         sys.path.insert(0, project_root)
 
-from src.agents._common import AgentRuntime
 from src.agents.aegis_agent import run_aegis_agent
-from src.memory.chroma_store import ChromaStore
-from src.privacy.aegisdoc import AegisDoc
-from src.runtime.llm_client import LLMClient
+from src.intelligence.llm.routing import select_mode
+from src.memory.session_store import SessionConflict, SessionStoreError
+from src.runtime.dependencies import create_runtime
 from src.runtime.profile_manager import load_profile
+from src.services import ocr
 from src.state.security_state import ProfileType, SecurityState
 from src.ui.ai_safety import show_ai_safety
 from src.ui.design import masthead, page_intro, panel_title, profile_details
 from src.ui.dfir import show_dfir_case
 from src.ui.grc import show_grc
+from src.ui.inference import global_selector
+from src.ui.privacy_summary import redaction_caption
 from src.ui.red_team import show_red_team
+from src.ui.skill_results import show_local_results
 
 _AEGISDOC_EXTENSIONS = [
     "pdf",
@@ -51,63 +52,8 @@ _AEGISDOC_EXTENSIONS = [
 _MAX_DOC_BYTES = 15 * 1024 * 1024  # 15 MiB
 
 
-def _configure_tesseract(pytesseract_mod) -> str | None:
-    """Ubica el binario de Tesseract en Windows o PATH y configura pytesseract."""
-    if pytesseract_mod is None:
-        return None
-
-    candidates: list[Path] = []
-    env_cmd = os.environ.get("TESSERACT_CMD", "").strip()
-    if env_cmd:
-        candidates.append(Path(env_cmd))
-
-    which_cmd = shutil.which("tesseract")
-    if which_cmd:
-        candidates.append(Path(which_cmd))
-
-    candidates.extend(
-        [
-            Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
-            Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
-        ]
-    )
-
-    for candidate in candidates:
-        if candidate.is_file():
-            pytesseract_mod.pytesseract.tesseract_cmd = str(candidate)
-            return str(candidate)
-    return None
-
-
-def _ocr_image_bytes(image_bytes: bytes) -> str:
-    """Extrae texto por OCR desde bytes de imagen usando Pillow + pytesseract si están disponibles."""
-    try:
-        from PIL import Image, ImageOps
-        import pytesseract
-    except ImportError:
-        return ""
-
-    if not _configure_tesseract(pytesseract):
-        return ""
-
-    try:
-        img = Image.open(BytesIO(image_bytes))
-        gray = ImageOps.grayscale(img)
-    except Exception:
-        return ""
-
-    for lang in ("spa+eng", "eng", None):
-        try:
-            text = (
-                pytesseract.image_to_string(gray, lang=lang).strip()
-                if lang
-                else pytesseract.image_to_string(gray).strip()
-            )
-            if text:
-                return text
-        except Exception:
-            continue
-    return ""
+_configure_tesseract = ocr.configure_tesseract
+_ocr_image_bytes = ocr.ocr_image_bytes
 
 
 def _extract_docx_text(raw: bytes) -> tuple[str, list[str]]:
@@ -228,6 +174,11 @@ def _render_redaction_output(
     m2.metric("Clasificación", sensitivity)
     m3.metric("Reglas / registros", len(redaction_log))
     m4.metric("Candidatos evaluados (IA)", int(agent_artifact.get("candidates_evaluated", 0)))
+
+    summary = redaction_caption((agent_state.get("artifacts") or {}).get("aegis_redaction_summary"))
+    if summary:
+        st.caption(summary)
+    show_local_results(agent_state, "aegis")
 
     if agent_artifact:
         mode_lbl = "LLM local + heurística" if agent_artifact.get("llm_enabled") else "Heurística local (sin LLM)"
@@ -378,20 +329,9 @@ def _show_aegisdoc_panel() -> str:
             try:
                 with st.spinner("Extrayendo texto y ejecutando AegisAgent…"):
                     active_profile = cast(ProfileType, profile)
-                    profile_cfg = load_profile(active_profile)
-                    aegis = AegisDoc()
-                    try:
-                        llm = LLMClient(profile_cfg, aegisdoc=aegis)
-                    except ValueError:
-                        llm = None
-                    runtime = AgentRuntime(
-                        profile=profile_cfg,
-                        store=ChromaStore(profile=profile_cfg),
-                        llm=llm,
-                        aegisdoc=aegis,
-                    )
+                    runtime = create_runtime(load_profile(active_profile))
 
-                    base_redaction = aegis.sanitize(
+                    base_redaction = runtime.aegisdoc.sanitize(
                         combined_body,
                         sensitivity="internal",
                         preserve_network_addresses=preserve_ips,
@@ -448,6 +388,12 @@ def _show_aegisdoc_panel() -> str:
 
 def main() -> None:
     st.set_page_config(page_title="SovereignSec AI", page_icon=":material/shield:", layout="wide")
+    mode = global_selector()
+    with select_mode(mode):
+        _workspace()
+
+
+def _workspace() -> None:
     masthead()
     aegis_tab, dfir_tab, red_tab, ai_safety_tab, grc_tab = st.tabs(
         (
@@ -462,14 +408,20 @@ def main() -> None:
     with aegis_tab:
         profile = _show_aegisdoc_panel()
     active_profile = cast(ProfileType, profile)
-    with dfir_tab:
-        show_dfir_case(active_profile)
-    with red_tab:
-        show_red_team()
-    with ai_safety_tab:
-        show_ai_safety(active_profile)
-    with grc_tab:
-        show_grc(active_profile)
+
+    for tab, view, args in (
+        (dfir_tab, show_dfir_case, (active_profile,)),
+        (red_tab, show_red_team, ()),
+        (ai_safety_tab, show_ai_safety, (active_profile,)),
+        (grc_tab, show_grc, (active_profile,)),
+    ):
+        with tab:
+            try:
+                view(*args)
+            except SessionConflict as exc:
+                st.warning(str(exc))
+            except SessionStoreError as exc:
+                st.error(f"{exc} Revisa el archivo de sesiones de esta pestaña antes de continuar.")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,11 @@ import pytest
 from src.privacy.aegisdoc import AegisDoc
 
 
+def test_http_status_preserves_method_without_exposing_names():
+    result = AegisDoc().sanitize("HTTP GET / 200, JUAN PEREZ, HTTP POST / 404")
+    assert result.sanitized_context == "HTTP GET / 200, [REDACTED_PERSON], HTTP POST / 404"
+
+
 def test_redacts_sensitive_text_and_exposes_only_sanitized_state():
     raw = (
         'Correo: persona@example.test. Host: 192.168.10.5. DNS: 8.8.8.8.\n'

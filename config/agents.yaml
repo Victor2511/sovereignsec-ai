@@ -1,0 +1,9 @@
+# Una lista vacía no concede capacidades.
+agents:
+  aegis: {enabled: true, skills: [aegis.redaction_summary]}
+  ai_safety: {enabled: true, skills: [ai_safety.risk_classification, ai_safety.risk_dl]}
+  blue_team: {enabled: true, skills: [blue_team.evidence_timeline, blue_team.log_anomaly_score]}
+  cloud_sec: {enabled: true, skills: [cloud_sec.control_mapping]}
+  grc: {enabled: true, skills: [shared.word_count, shared.summarize, grc.evidence_coverage, grc.evidence_mapping, grc.control_gap_semantic]}
+  red_team: {enabled: true, skills: [red_team.report_validation, red_team.report_quality_dl]}
+  report: {enabled: true, skills: [shared.word_count, shared.summarize, report.validate_references, report.semantic_consistency, report.citation_grounding]}

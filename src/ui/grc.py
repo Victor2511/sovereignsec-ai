@@ -1,168 +1,86 @@
 """Vista del agente GRC líder: consolidación transversal, cumplimiento, reportes y chat."""
 
 from datetime import datetime
-import json
-from pathlib import Path
-import re
+import os
 from typing import Any
 from uuid import uuid4
 
 import streamlit as st
 
-from src.agents._common import AgentRuntime
 from src.agents.grc_agent import run_grc
-from src.memory.chroma_store import ChromaStore
+from src.intelligence.llm import ExternalInferenceBlocked, LLMClient
+from src.intelligence.llm.routing import mode_for
+from src.memory.session_store import SessionRows
 from src.privacy.aegisdoc import AegisDoc
-from src.runtime.llm_client import LLMClient
-from src.runtime.profile_manager import load_profile
-from src.state.security_state import Finding, ProfileType, SecurityState
+from src.runtime.dependencies import AgentRuntime, create_runtime
+from src.runtime.profile_manager import load_environment, load_profile
+from src.services.session_service import SessionService, serialize_state as _serialize_state
+from src.state.security_state import Finding, ProfileType, SecurityState, merge_findings
 from src.ui.design import page_intro, panel_title
-
-_PERSIST_FILE = Path(__file__).resolve().parents[2] / "data" / "grc_sessions.json"
-
-
-def _normalize_md(text: str) -> str:
-    cleaned = re.sub(r"\n{3,}", "\n\n", text)
-    return cleaned.strip()
+from src.ui.inference import document_workflow
+from src.ui.skill_results import show_imported_results, show_local_results
 
 
 def _build_runtime(profile_name: ProfileType) -> AgentRuntime:
-    profile = load_profile(profile_name)
-    aegis = AegisDoc()
-    try:
-        llm = LLMClient(profile, aegisdoc=aegis)
-    except ValueError:
-        llm = None
-    return AgentRuntime(profile=profile, store=ChromaStore(profile=profile), llm=llm, aegisdoc=aegis)
+    return create_runtime(load_profile(profile_name))
+
+
+def _resolve_grc_llm(runtime: AgentRuntime) -> tuple[Any | None, str]:
+    settings = load_environment()
+    current_mode = str(
+        st.session_state.get("inference_mode")
+        or mode_for(settings)
+        or os.environ.get("INFERENCE_MODE")
+        or "local"
+    ).lower()
+    provider_env = str(settings.get("LLM_PROVIDER") or os.environ.get("LLM_PROVIDER") or "ollama").lower()
+
+    if current_mode in ("cloud", "hybrid") or provider_env == "deepseek":
+        env_deepseek = {
+            **settings,
+            "LLM_PROVIDER": "deepseek",
+            "ALLOW_EXTERNAL_API": "true",
+        }
+        try:
+            return LLMClient(runtime.profile, aegisdoc=runtime.aegisdoc, environ=env_deepseek), "deepseek"
+        except Exception:
+            return runtime.llm, "fallback"
+
+    if runtime.llm is not None:
+        provider = str(getattr(runtime.llm, "_provider", "") or "ollama").lower()
+        return runtime.llm, provider
+    return None, "none"
 
 
 def _collect_findings_from_session() -> list[Finding]:
     """Reúne hallazgos disponibles en sesión desde otras pestañas o ejecuciones previas."""
     collected: list[Finding] = []
-    seen_ids: set[str] = set()
-
     for key in ("ai_safety_last_result", "workflow_last_state", "grc_last_state"):
         st_obj = st.session_state.get(key)
         if isinstance(st_obj, dict):
-            for f in st_obj.get("findings", []):
-                fid = f.get("id", "")
-                if fid and fid not in seen_ids:
-                    seen_ids.add(fid)
-                    collected.append(f)
+            collected = merge_findings(collected, st_obj.get("findings", []))
     return collected
 
 
-def _serialize_state(state: SecurityState | None) -> dict[str, Any] | None:
-    """Convierte SecurityState a un diccionario JSON-serializable para persistir en disco."""
-    if not isinstance(state, dict):
-        return None
-    return {
-        "session_id": state.get("session_id", ""),
-        "profile": state.get("profile", "full"),
-        "target_scope": state.get("target_scope", ""),
-        "raw_input_summary": state.get("raw_input_summary", ""),
-        "sanitized_context": state.get("sanitized_context", ""),
-        "contains_sensitive_data": bool(state.get("contains_sensitive_data", False)),
-        "redaction_log": list(state.get("redaction_log", [])),
-        "retrieved_controls": list(state.get("retrieved_controls", [])),
-        "findings": list(state.get("findings", [])),
-        "artifacts": dict(state.get("artifacts", {})),
-        "errors": list(state.get("errors", [])),
-    }
-
-
-def _load_persisted_sessions(aegis: AegisDoc, profile_name: ProfileType) -> tuple[dict[str, dict[str, Any]], str] | None:
-    """Carga sesiones GRC guardadas en disco si existen y son válidas."""
-    if not _PERSIST_FILE.is_file():
-        return None
-    try:
-        payload = json.loads(_PERSIST_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return None
-    if not isinstance(payload, dict):
-        return None
-    raw_sessions = payload.get("sessions")
-    if not isinstance(raw_sessions, dict) or not raw_sessions:
-        return None
-
-    restored: dict[str, dict[str, Any]] = {}
-    for sid, item in raw_sessions.items():
-        if not isinstance(sid, str) or not isinstance(item, dict):
-            continue
-        msgs: list[dict[str, str]] = []
-        for m in item.get("messages", []):
-            if isinstance(m, dict) and m.get("role") in ("user", "assistant"):
-                clean_txt = aegis.sanitize(str(m.get("content", "")), sensitivity="public").sanitized_context
-                msgs.append({"role": m["role"], "content": _normalize_md(clean_txt)})
-        scope_clean = aegis.sanitize(
-            str(item.get("scope") or "Evaluación integral SovereignSec AI"),
-            sensitivity="public",
-        ).sanitized_context
-        last_res = _serialize_state(item.get("last_result"))
-        if last_res is not None:
-            last_res["profile"] = profile_name
-        restored[sid] = {
-            "title": str(item.get("title") or f"Sesión GRC {sid}"),
-            "scope": scope_clean,
-            "messages": msgs,
-            "last_result": last_res,
-        }
-
-    if not restored:
-        return None
-    active_id = str(payload.get("active_id") or "")
-    if active_id not in restored:
-        active_id = next(iter(restored))
-    return restored, active_id
-
-
-def _save_persisted_sessions(sessions: dict[str, dict[str, Any]], active_id: str, aegis: AegisDoc) -> None:
-    """Persiste las sesiones GRC en disco saneando textos antes de escribir."""
-    try:
-        _PERSIST_FILE.parent.mkdir(parents=True, exist_ok=True)
-        safe_sessions: dict[str, Any] = {}
-        for sid, item in sessions.items():
-            safe_msgs = [
-                {
-                    "role": m["role"],
-                    "content": _normalize_md(
-                        aegis.sanitize(str(m.get("content", "")), sensitivity="public").sanitized_context
-                    ),
-                }
-                for m in item.get("messages", [])
-            ]
-            safe_sessions[sid] = {
-                "title": str(item.get("title") or f"Sesión GRC {sid}"),
-                "scope": aegis.sanitize(str(item.get("scope") or ""), sensitivity="public").sanitized_context,
-                "messages": safe_msgs,
-                "last_result": _serialize_state(item.get("last_result")),
-            }
-        _PERSIST_FILE.write_text(
-            json.dumps({"active_id": active_id, "sessions": safe_sessions}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-    except Exception:
-        pass
-
-
-def _ensure_sessions(aegis: AegisDoc, profile_name: ProfileType) -> tuple[dict[str, dict[str, Any]], str]:
+def _ensure_sessions(aegis: AegisDoc) -> tuple[dict[str, dict[str, Any]], str]:
     """Inicializa el almacén de sesiones GRC cargando desde disco si hay historial previo."""
     if "grc_sessions" not in st.session_state:
-        loaded = _load_persisted_sessions(aegis, profile_name)
+        loaded = SessionService("grc").load_conversations(aegis)
         if loaded is not None:
             st.session_state["grc_sessions"], st.session_state["grc_active_session"] = loaded
         else:
             first_id = uuid4().hex[:8]
-            st.session_state["grc_sessions"] = {
+            st.session_state["grc_sessions"] = SessionRows({})
+            st.session_state["grc_sessions"].update({
                 first_id: {
                     "title": f"GRC {datetime.now().strftime('%H:%M')}",
                     "scope": "Evaluación integral SovereignSec AI",
                     "messages": [],
                     "last_result": None,
                 }
-            }
+            })
             st.session_state["grc_active_session"] = first_id
-            _save_persisted_sessions(
+            SessionService("grc").save_conversations(
                 st.session_state["grc_sessions"],
                 st.session_state["grc_active_session"],
                 aegis,
@@ -185,7 +103,8 @@ def _answer_grc_question(question: str, state: SecurityState, runtime: AgentRunt
     ) or "- Sin hallazgos registrados aún."
     controls_brief = "\n".join(f"- {c[:240]}" for c in state["retrieved_controls"][:5]) or "- Sin controles recuperados."
 
-    if runtime.llm is None:
+    llm_client, provider = _resolve_grc_llm(runtime)
+    if llm_client is None:
         return (
             "Modo local sin LLM activo: revisa los hallazgos consolidados y prioriza primero los ítems de "
             "severidad crítica/alta alineados con ISO 27001, ISO 42001 y NIST CSF 2.0."
@@ -200,8 +119,11 @@ def _answer_grc_question(question: str, state: SecurityState, runtime: AgentRunt
         f"Consulta del usuario: {clean_q}"
     )
     try:
-        reply = runtime.llm.generate(prompt, sensitivity="confidential")
-        return runtime.aegisdoc.sanitize(reply, sensitivity="confidential").sanitized_context
+        sensitivity = "public" if provider == "deepseek" else "confidential"
+        reply = llm_client.generate(prompt, sensitivity=sensitivity)
+        return runtime.aegisdoc.sanitize(reply, sensitivity=sensitivity).sanitized_context
+    except ExternalInferenceBlocked as exc:
+        return f"Consulta GRC bloqueada por política de privacidad: {exc}"
     except Exception as exc:
         return f"No se pudo completar la respuesta conversacional de GRC: {exc}"
 
@@ -213,8 +135,9 @@ def show_grc(profile_name: ProfileType) -> None:
         "Consolida descubrimientos de todas las áreas, define prioridades y cumplimiento, genera el informe y conversa sobre los hallazgos.",
     )
 
+    document_workflow(profile_name)
     aegis_guard = AegisDoc()
-    sessions, active_id = _ensure_sessions(aegis_guard, profile_name)
+    sessions, active_id = _ensure_sessions(aegis_guard)
     session = sessions[active_id]
 
     session_findings = _collect_findings_from_session()
@@ -233,7 +156,7 @@ def show_grc(profile_name: ProfileType) -> None:
     }
     if session_findings and not base_state["findings"]:
         base_state = {**base_state, "findings": session_findings}
-    st.session_state["grc_last_state"] = base_state
+    st.session_state["grc_last_state"] = _serialize_state(base_state)
 
     main_col, side_col = st.columns([2.25, 1], gap="medium")
 
@@ -251,7 +174,7 @@ def show_grc(profile_name: ProfileType) -> None:
             st.session_state["grc_active_session"] = selected_id
             if sessions[selected_id].get("last_result") is not None:
                 st.session_state["grc_last_state"] = sessions[selected_id]["last_result"]
-            _save_persisted_sessions(sessions, selected_id, aegis_guard)
+            SessionService("grc").save_conversations(sessions, selected_id, aegis_guard)
             st.rerun()
 
         c_new, c_del = st.columns(2)
@@ -265,7 +188,7 @@ def show_grc(profile_name: ProfileType) -> None:
             }
             st.session_state["grc_active_session"] = new_id
             st.session_state.pop("grc_last_state", None)
-            _save_persisted_sessions(sessions, new_id, aegis_guard)
+            SessionService("grc").save_conversations(sessions, new_id, aegis_guard)
             st.rerun()
 
         if c_del.button("Borrar chat", key="grc_del_chat", width="stretch", icon=":material/delete:"):
@@ -273,12 +196,12 @@ def show_grc(profile_name: ProfileType) -> None:
                 sessions.pop(active_id, None)
                 next_id = next(iter(sessions))
                 st.session_state["grc_active_session"] = next_id
-                _save_persisted_sessions(sessions, next_id, aegis_guard)
+                SessionService("grc").save_conversations(sessions, next_id, aegis_guard)
             else:
                 sessions[active_id]["messages"] = []
                 sessions[active_id]["last_result"] = None
                 st.session_state.pop("grc_last_state", None)
-                _save_persisted_sessions(sessions, active_id, aegis_guard)
+                SessionService("grc").save_conversations(sessions, active_id, aegis_guard)
             st.rerun()
 
         st.divider()
@@ -296,7 +219,7 @@ def show_grc(profile_name: ProfileType) -> None:
             )
             if scope != session["scope"]:
                 session["scope"] = scope
-                _save_persisted_sessions(sessions, active_id, aegis_guard)
+                SessionService("grc").save_conversations(sessions, active_id, aegis_guard)
             st.caption(f"Hallazgos detectados en sesión para consolidar: **{len(base_state['findings'])}**")
             consolidate_btn = st.button(
                 "Consolidar hallazgos y generar reporte GRC",
@@ -318,11 +241,18 @@ def show_grc(profile_name: ProfileType) -> None:
                     updated = run_grc(working_state, runtime, generate_report=True)
                 serialized = _serialize_state(updated)
                 session["last_result"] = serialized
-                st.session_state["grc_last_state"] = updated
+                st.session_state["grc_last_state"] = serialized
                 base_state = updated
-                _save_persisted_sessions(sessions, active_id, aegis_guard)
+                SessionService("grc").save_conversations(sessions, active_id, aegis_guard)
             except Exception as exc:
                 st.error(f"Error al consolidar con el agente GRC: {exc}")
+
+        if session.get("last_result"):
+            show_local_results(base_state, "grc")
+        workflow = st.session_state.get("workflow_last_state")
+        if isinstance(workflow, dict) and workflow.get("artifacts"):
+            show_local_results(workflow, None)
+        show_imported_results()
 
         report_md = (base_state.get("artifacts") or {}).get("final_report_md")
         if report_md:
@@ -372,4 +302,4 @@ def show_grc(profile_name: ProfileType) -> None:
                 st.markdown(reply)
 
             session["messages"].append({"role": "assistant", "content": reply})
-            _save_persisted_sessions(sessions, active_id, aegis_guard)
+            SessionService("grc").save_conversations(sessions, active_id, aegis_guard)

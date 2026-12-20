@@ -1,0 +1,5 @@
+# Reiniciar el proceso tras modificar esta opción.
+document_audit: false
+# Tamaño por archivo y cantidad de archivos anteriores, además del activo.
+audit_max_bytes: 5242880
+audit_backups: 3

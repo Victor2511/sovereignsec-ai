@@ -3,6 +3,8 @@
 import re
 
 from src.agents._common import AgentRuntime
+from src.agents._privacy_skills import classify_risks, review_ai_text
+from src.observability.tracing import document_agent
 from src.state.security_state import SecurityState
 from src.tools._findings import FindingRule
 
@@ -61,6 +63,7 @@ _DISCLOSURE_RULE = FindingRule(
 )
 
 
+@document_agent("ai_safety")
 def run_ai_safety(state: SecurityState, runtime: AgentRuntime) -> SecurityState:
     sanitized = runtime.aegisdoc.sanitize(state["sanitized_context"], sensitivity="public")
     text = sanitized.sanitized_context
@@ -111,10 +114,13 @@ def run_ai_safety(state: SecurityState, runtime: AgentRuntime) -> SecurityState:
             )
         )
 
-    return runtime.complete(
+    updated = runtime.complete(
         state,
         agent="ai_safety",
         query="OWASP LLM01 prompt injection LLM02 sensitive data LLM04 poisoning AI pentesting",
         findings=findings,
         sensitivity="confidential" if sensitive else "internal",
     )
+    classify_risks(runtime, findings, updated["artifacts"])
+    review_ai_text(runtime, text, updated)
+    return updated
