@@ -111,6 +111,11 @@ def _classify_document(options) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="SovereignSec AI v2.0")
     commands = parser.add_subparsers(dest="command")
+    public = commands.add_parser("public-llm", help="Consulta aislada de texto público desde stdin.")
+    public.add_argument("--provider", choices=("ollama", "deepseek"))
+    public.add_argument("--profile", choices=("lite", "full"))
+    public.add_argument("--check", action="store_true", help="Validar configuración sin llamar al modelo.")
+    public.add_argument("--confirm-public", action="store_true", help="Autorizar esta consulta pública en la nube.")
     check = commands.add_parser("check", help="Valida el perfil, la memoria local y el grafo.")
     check.add_argument("--profile", choices=("lite", "full"))
     classify = commands.add_parser("classify-document", help="Consulta o usa el clasificador documental local.")
@@ -157,6 +162,26 @@ def main(argv: list[str] | None = None) -> int:
     options = parser.parse_args(argv)
 
     try:
+        if options.command == "public-llm":
+            from src.runtime.profile_manager import load_environment
+            from src.intelligence.llm import ExternalInferenceBlocked, InferenceError
+            from src.services.public_llm import MAX_CHARS, ask_public, public_client
+
+            try:
+                settings = load_environment()
+                provider, model, _ = public_client(options.provider, profile=options.profile, environ=settings)
+                if options.check:
+                    print(f"{provider} · {model} · configuración local comprobada sin conexión al proveedor.")
+                    return 0
+                if provider == "deepseek" and not options.confirm_public:
+                    parser.error("DeepSeek requiere --confirm-public para autorizar el envío y posible coste.")
+                text = input("Consulta pública > ") if sys.stdin.isatty() else sys.stdin.read(MAX_CHARS + 1)
+                print(ask_public(provider, text, confirmed=options.confirm_public, profile=options.profile,
+                                 environ=settings))
+                return 0
+            except (ExternalInferenceBlocked, InferenceError, ValueError, EOFError) as error:
+                print(str(error), file=sys.stderr)
+                return 1
         if options.command == "classify-document":
             return _classify_document(options)
         if options.command == "check_kali_tools":

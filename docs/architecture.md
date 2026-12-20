@@ -67,3 +67,5 @@ La [fase 33](fase-33-observabilidad-dl.md) añade métricas locales de inferenci
 La [fase 34](fase-34-optimizacion-dl.md) evita cargas simultáneas del mismo E5 y cálculos repetidos dentro de cada lote. Ejecuta `python -m scripts.benchmark_dl` para medir los tres pilotos con entradas sintéticas.
 
 La [fase 35](fase-35-linux.md) incorpora un lanzador para Linux, validado en Debian 13.5 bajo WSL, y amplía la configuración de CI a Windows y Ubuntu. La validación nativa de Canaima queda para la fase 36.
+
+La [guía de Ollama y DeepSeek](ollama-deepseek.md) explica cómo usar **Consulta pública** desde Streamlit y la CLI. Se puede elegir el proveedor por consulta sin enviar historiales ni expedientes a la nube.

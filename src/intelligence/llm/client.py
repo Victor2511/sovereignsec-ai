@@ -58,10 +58,14 @@ class LLMClient:
         except httpx.HTTPStatusError as error:
             if not local:
                 AUDIT_LOG.warning("La inferencia externa devolvió un error HTTP.")
-            raise InferenceError(f"El proveedor devolvió HTTP {error.response.status_code}.") from None
+            status = error.response.status_code
+            help_text = {401: " Revisa la clave de API.", 402: " Revisa el saldo del proveedor.",
+                         429: " Límite de solicitudes alcanzado."} if not local else {}
+            raise InferenceError(f"El proveedor devolvió HTTP {status}.{help_text.get(status, '')}") from None
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
             if not local:
                 AUDIT_LOG.warning("La inferencia externa falló.")
+                raise InferenceError("No se obtuvo una respuesta válida de la API externa.") from None
             detail = f" ({type(exc).__name__}: {exc})" if str(exc) else f" ({type(exc).__name__})"
             raise InferenceError(f"No se pudo obtener una respuesta válida del proveedor{detail}.") from None
 

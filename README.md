@@ -8,6 +8,8 @@ Plataforma autónoma y soberana de ciberseguridad ofensiva, defensiva (SOC), seg
 
 ## Inicio Rápido
 
+La [guía de Ollama y DeepSeek](docs/ollama-deepseek.md) explica cómo usar **Consulta pública** desde Streamlit y la CLI. Se puede elegir el proveedor por consulta sin enviar historiales ni expedientes a la nube.
+
 En Linux con Bash y uv, sigue la [guía de Debian, WSL y Canaima](docs/fase-35-linux.md). Para una instalación nueva desde la raíz del proyecto, ejecuta
 
 ```bash
