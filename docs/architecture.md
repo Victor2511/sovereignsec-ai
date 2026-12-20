@@ -65,3 +65,5 @@ La [fase 32](fase-32-evaluacion-pilotos.md) evalúa AI Safety, Blue Team y Red T
 La [fase 33](fase-33-observabilidad-dl.md) añade métricas locales de inferencia, respaldo y latencia por modelo. Ejecuta `python -m scripts.check_dl_observability` para probar los tres pilotos en un registro temporal o `python -m src.observability.metrics --dl` para consultar la auditoría local.
 
 La [fase 34](fase-34-optimizacion-dl.md) evita cargas simultáneas del mismo E5 y cálculos repetidos dentro de cada lote. Ejecuta `python -m scripts.benchmark_dl` para medir los tres pilotos con entradas sintéticas.
+
+La [fase 35](fase-35-linux.md) incorpora un lanzador para Linux, validado en Debian 13.5 bajo WSL, y amplía la configuración de CI a Windows y Ubuntu. La validación nativa de Canaima queda para la fase 36.

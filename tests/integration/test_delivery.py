@@ -78,6 +78,9 @@ def test_ci_runs_both_installs():
     workflow = yaml.load(source, Loader=yaml.BaseLoader)
     assert {"push", "pull_request", "workflow_dispatch"} <= workflow["on"].keys()
     job = workflow["jobs"]["verify"]
+    assert job["runs-on"] == "${{ matrix.os }}"
+    assert set(job["strategy"]["matrix"]["os"]) == {"windows-2022", "ubuntu-24.04"}
+    assert "Scripts/python.exe" not in source
     assert set(job["strategy"]["matrix"]["install"]) == {"base", "dl"}
     assert all(len(step["uses"].split("@")[-1]) == 40 for step in job["steps"] if "uses" in step)
 

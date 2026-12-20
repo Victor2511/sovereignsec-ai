@@ -10,11 +10,12 @@ permissions:
 
 jobs:
   verify:
-    runs-on: windows-2022
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-2022, ubuntu-24.04]
         install: [base, dl]
     env:
       PYTHONUTF8: "1"
@@ -38,7 +39,12 @@ jobs:
         if: matrix.install == 'dl'
         run: uv sync --locked --no-build --extra dl
       - name: Verificar dependencias
-        run: uv pip check --python .venv/Scripts/python.exe
+        run: uv pip check --python .venv
+      - name: Comprobar lanzador Linux
+        if: runner.os == 'Linux'
+        env:
+          SOVEREIGNSEC_LINUX_ENV: .venv
+        run: bash scripts/linux.sh check
       - name: Analizar código
         run: uv run --no-sync ruff check src scripts tests
       - name: Ejecutar pruebas y Streamlit AppTest

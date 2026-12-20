@@ -3,10 +3,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import io
 import json
-import os
-from pathlib import Path
 import re
-import shutil
 from uuid import uuid4
 
 import streamlit as st
@@ -29,6 +26,7 @@ from src.red_team.tools import FORMATS
 from src.runtime.llm_client import LLMClient
 from src.runtime.profile_manager import load_environment, load_profile
 from src.memory.session_store import SessionConflict
+from src.services.ocr import configure_tesseract
 from src.services.session_service import SessionService
 from src.ui.design import page_intro, panel_title
 
@@ -176,31 +174,7 @@ def _persist_turn(user_msg: str, bot_msg: str, scope: str, target: str) -> None:
 
 
 def _configure_tesseract() -> str | None:
-    """Ubica el binario de Tesseract en Windows o PATH y configura pytesseract."""
-    if pytesseract is None:
-        return None
-
-    candidates: list[Path] = []
-    env_cmd = os.environ.get("TESSERACT_CMD", "").strip()
-    if env_cmd:
-        candidates.append(Path(env_cmd))
-
-    which_cmd = shutil.which("tesseract")
-    if which_cmd:
-        candidates.append(Path(which_cmd))
-
-    candidates.extend(
-        [
-            Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
-            Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
-        ]
-    )
-
-    for candidate in candidates:
-        if candidate.is_file():
-            pytesseract.pytesseract.tesseract_cmd = str(candidate)
-            return str(candidate)
-    return None
+    return configure_tesseract(pytesseract)
 
 
 def _extract_image_ocr(raw_bytes: bytes) -> str:

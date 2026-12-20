@@ -1,6 +1,7 @@
 # Entornos y secretos
 .env
 .venv/
+.venv-linux/
 venv/
 env/
 

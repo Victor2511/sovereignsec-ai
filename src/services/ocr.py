@@ -7,7 +7,7 @@ import shutil
 
 
 def configure_tesseract(pytesseract_mod) -> str | None:
-    """Ubica el binario de Tesseract en Windows o PATH y configura pytesseract."""
+    """Prioriza TESSERACT_CMD y PATH. Las rutas de Program Files solo se usan en Windows."""
     if pytesseract_mod is None:
         return None
 
@@ -20,12 +20,9 @@ def configure_tesseract(pytesseract_mod) -> str | None:
     if which_cmd:
         candidates.append(Path(which_cmd))
 
-    candidates.extend(
-        [
-            Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
-            Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
-        ]
-    )
+    if os.name == "nt":
+        for key, default in (("ProgramFiles", r"C:\Program Files"), ("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+            candidates.append(Path(os.environ.get(key) or default) / "Tesseract-OCR" / "tesseract.exe")
 
     for candidate in candidates:
         if candidate.is_file():

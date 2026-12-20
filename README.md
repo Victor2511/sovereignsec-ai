@@ -7,6 +7,17 @@ Plataforma autónoma y soberana de ciberseguridad ofensiva, defensiva (SOC), seg
 - **`PROFILE=lite`**: Ejecución secuencial estricta, menor consumo de memoria y modelos compactos para equipos ligeros.
 
 ## Inicio Rápido
+
+En Linux con Bash y uv, sigue la [guía de Debian, WSL y Canaima](docs/fase-35-linux.md). Para una instalación nueva desde la raíz del proyecto, ejecuta
+
+```bash
+bash scripts/linux.sh setup --dl
+bash scripts/linux.sh check
+bash scripts/linux.sh ui
+```
+
+### Instalación con pip
+
 1. Copia `.env.example` a `.env` y ajusta `PROFILE` y tus modelos locales en Ollama.
 2. Instala dependencias: `pip install -r requirements.txt`
 3. Ejecuta las pruebas base: `pytest`
@@ -64,6 +75,8 @@ La [fase 32](docs/fase-32-evaluacion-pilotos.md) evalúa AI Safety, Blue Team y 
 La [fase 33](docs/fase-33-observabilidad-dl.md) añade métricas locales de inferencia, respaldo y latencia por modelo. Ejecuta `python -m scripts.check_dl_observability` para probar los tres pilotos en un registro temporal o `python -m src.observability.metrics --dl` para consultar la auditoría local.
 
 La [fase 34](docs/fase-34-optimizacion-dl.md) evita cargas simultáneas del mismo E5 y cálculos repetidos dentro de cada lote. Ejecuta `python -m scripts.benchmark_dl` para medir los tres pilotos con entradas sintéticas.
+
+La [fase 35](docs/fase-35-linux.md) incorpora un lanzador para Linux, validado en Debian 13.5 bajo WSL, y amplía la configuración de CI a Windows y Ubuntu. La validación nativa de Canaima queda para la fase 36.
 
 Ejecuta estos comandos desde la raíz del proyecto.
 
