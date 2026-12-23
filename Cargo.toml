@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ingest_rs",
+    "crates/redactor_rs",
+    "crates/runtime_rs",
+]

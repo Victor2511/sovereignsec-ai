@@ -1,6 +1,5 @@
-# Habilitar únicamente después de validar y registrar pesos locales.
-document_classifier:
-  enabled: false
-  architecture: document_mlp_v1
-  version: null
-  sha256: null
+models:
+  router_onnx: src/intelligence/models_onnx/router.onnx
+  ai_safety_onnx: src/intelligence/models_onnx/ai_safety.onnx
+  anomaly_onnx: src/intelligence/models_onnx/blue_anomaly.onnx
+  grc_reranker_onnx: src/intelligence/models_onnx/grc_reranker.onnx

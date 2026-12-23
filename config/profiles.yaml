@@ -1,18 +1,11 @@
 profiles:
   full:
-    description: "Perfil de alto rendimiento (GPU / ROCm / >=16GB RAM)"
-    execution_mode: "parallel_capable"
-    max_concurrent_agents: 3
-    max_context_tokens: 16384
-    rag_top_k: 6
-    default_ollama_model: "pentest-coder:latest"
-    enable_deep_classifiers: true
-
+    use_rust_ingest: true
+    use_cpp_kernels: true
+    enable_slm_synthesis: true
+    abstention_threshold: 0.65
   lite:
-    description: "Perfil ligero / Edge (CPU / recursos limitados)"
-    execution_mode: "strict_sequential"
-    max_concurrent_agents: 1
-    max_context_tokens: 4096
-    rag_top_k: 3
-    default_ollama_model: "pentest-coder:latest"
-    enable_deep_classifiers: false
+    use_rust_ingest: true
+    use_cpp_kernels: false
+    enable_slm_synthesis: false
+    abstention_threshold: 0.75
