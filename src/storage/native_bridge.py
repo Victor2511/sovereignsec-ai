@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+import json
 
 try:
     import sovereign_py as _native  # type: ignore[import-not-found]
@@ -56,7 +57,7 @@ def native_verify_manifest(
     )
 
 
-import json
+
 
 
 def redact_json_payload(payload: dict[str, Any], mask_ipv4: bool = False) -> dict[str, Any]:
@@ -100,3 +101,34 @@ def native_parse_services_xml(xml_content: str) -> dict[str, Any]:
         "reason": None,
         "entries": entries,
     }
+
+
+@dataclass(frozen=True)
+class ManifestGateResult:
+    allowed: bool
+    reason: str
+    computed_sha256: str | None
+    artifact_id: str
+
+
+def enforce_manifest_gate(
+    *,
+    artifact_id: str,
+    sha256_hex: str,
+    artifact_path: str,
+    expected_bytes: int | None = None,
+    allow_fallback: bool = False,
+) -> ManifestGateResult:
+    decision = native_verify_manifest(
+        artifact_id=artifact_id,
+        sha256_hex=sha256_hex,
+        artifact_path=artifact_path,
+        expected_bytes=expected_bytes,
+        allow_fallback=allow_fallback,
+    )
+    return ManifestGateResult(
+        allowed=bool(decision.get("allowed", False)),
+        reason=str(decision.get("reason", "gate_rejected")),
+        computed_sha256=decision.get("computed_sha256"),
+        artifact_id=artifact_id,
+    )
