@@ -83,6 +83,26 @@ def _compute_vector_metrics(
     }
 
 
+def _record_kernel_audit(
+    adapters: FunctionAdapters,
+    explicit_audit_db: Any,
+    *,
+    task: str,
+    profile: str,
+    level: ReasoningLevel,
+    context: dict[str, Any],
+) -> None:
+    db = explicit_audit_db or getattr(adapters.runner, "audit_db", None)
+    if db is not None and hasattr(db, "log_kernel_bridge_audit"):
+        db.log_kernel_bridge_audit(
+            task=task,
+            profile=profile,
+            level=int(level),
+            kernel_bridge=context.get("kernel_bridge"),
+            kernel_similarity=context.get("kernel_similarity"),
+        )
+
+
 def _sanitize_telemetry_items(
     items: list[dict[str, Any]],
     *,
@@ -232,6 +252,8 @@ def detectar_anomalia(
     adapters: FunctionAdapters,
     profile: Literal["full", "lite"] = "full",
     level: ReasoningLevel = ReasoningLevel.LEVEL_0_DETERMINISTIC,
+    *,
+    audit_db: Any = None,
 ) -> FunctionResult:
     context = dict(telemetry)
     if adapters.anomaly_detector is not None:
@@ -242,11 +264,25 @@ def detectar_anomalia(
 
     query_vec = telemetry.get("embedding")
     baseline_vec = telemetry.get("baseline_embedding")
-    if isinstance(query_vec, Sequence) and isinstance(baseline_vec, Sequence) and len(query_vec) == len(baseline_vec) and len(query_vec) > 0:
+    if (
+        isinstance(query_vec, Sequence)
+        and isinstance(baseline_vec, Sequence)
+        and len(query_vec) == len(baseline_vec)
+        and len(query_vec) > 0
+    ):
         context["kernel_similarity"] = {
             "dot_f32": float(bridge.dot_f32(query_vec, baseline_vec)),
             "cosine_f32": float(bridge.cosine_f32(query_vec, baseline_vec)),
         }
+
+    _record_kernel_audit(
+        adapters,
+        audit_db,
+        task="detectar_anomalia",
+        profile=profile,
+        level=level,
+        context=context,
+    )
 
     result = execute_reasoning(
         task="detectar_anomalia",
@@ -296,6 +332,7 @@ def mapear_grc(
     level: ReasoningLevel = ReasoningLevel.LEVEL_1_SHORT_SYNTHESIS,
     *,
     query_embedding: Sequence[float] | None = None,
+    audit_db: Any = None,
 ) -> FunctionResult:
     hits = adapters.retriever.retrieve(query, top_k=top_k) if adapters.retriever is not None else []
     refs = [
@@ -317,6 +354,15 @@ def mapear_grc(
     }
     if vector_metrics is not None:
         context["kernel_similarity"] = vector_metrics
+
+    _record_kernel_audit(
+        adapters,
+        audit_db,
+        task="mapear_grc",
+        profile=profile,
+        level=level,
+        context=context,
+    )
 
     result = execute_reasoning(
         task="mapear_grc",

@@ -205,6 +205,61 @@ class AuditDB:
             "categories_matched": red["categories_matched"],
         }
 
+
+    def log_kernel_bridge_audit(
+        self,
+        *,
+        task: str,
+        profile: str,
+        level: int,
+        kernel_bridge: dict[str, Any] | None,
+        kernel_similarity: dict[str, Any] | None = None,
+        cache_key: str | None = None,
+    ) -> dict[str, Any]:
+        bridge_info = kernel_bridge or {}
+        backend = str(bridge_info.get("backend", "unknown"))
+        available = bool(bridge_info.get("available", False))
+        library_path = bridge_info.get("library_path")
+        load_error = bridge_info.get("load_error")
+
+        similarity_summary: dict[str, Any] | None = None
+        if isinstance(kernel_similarity, dict):
+            if "scores" in kernel_similarity and isinstance(kernel_similarity["scores"], list):
+                scores = kernel_similarity["scores"]
+                top_score = scores[0] if scores else None
+                similarity_summary = {
+                    "mode": "candidates",
+                    "candidates_scored": int(kernel_similarity.get("candidates_scored", len(scores))),
+                    "top_id": top_score.get("id") if isinstance(top_score, dict) else None,
+                    "top_cosine_f32": top_score.get("cosine_f32") if isinstance(top_score, dict) else None,
+                }
+            elif "cosine_f32" in kernel_similarity or "dot_f32" in kernel_similarity:
+                similarity_summary = {
+                    "mode": "pair",
+                    "dot_f32": kernel_similarity.get("dot_f32"),
+                    "cosine_f32": kernel_similarity.get("cosine_f32"),
+                }
+
+        event_type = "kernel_bridge_native" if available else "kernel_bridge_fallback"
+        details: dict[str, Any] = {
+            "backend": backend,
+            "available": available,
+            "library_path": str(library_path) if library_path is not None else None,
+            "load_error": load_error,
+            "similarity_summary": similarity_summary,
+        }
+        if cache_key:
+            details["cache_key"] = cache_key
+
+        self.log_event(
+            event_type=event_type,
+            task=task,
+            profile=profile,
+            level=level,
+            details=details,
+        )
+        return details
+
     def recent(self, function_name: str | None = None, limit: int = 20) -> list[AuditRecord]:
         if function_name is not None:
             rows = self._conn.execute(
