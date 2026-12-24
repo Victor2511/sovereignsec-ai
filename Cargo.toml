@@ -5,3 +5,22 @@ members = [
     "crates/redactor_rs",
     "crates/runtime_rs",
 ]
+
+[workspace.package]
+version = "0.2.0-v2-prep"
+edition = "2021"
+license = "LicenseRef-Proprietary"
+authors = ["Victor Gabriel Rojas Garcia"]
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = true

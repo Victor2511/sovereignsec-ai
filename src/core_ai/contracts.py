@@ -1,21 +1,30 @@
-"""Contratos estrictos de entrada, salida y abstención."""
+from __future__ import annotations
 
-from typing import Literal
+from enum import IntEnum
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
-FunctionName = Literal[
-    "analizar_evidencia",
-    "detectar_anomalia",
-    "evaluar_ai_safety",
-    "mapear_grc",
-    "generar_informe",
-]
+
+class ReasoningLevel(IntEnum):
+    LEVEL_0_DETERMINISTIC = 0
+    LEVEL_1_SHORT_SYNTHESIS = 1
+    LEVEL_2_DEEP_CORRELATION = 2
+
+
+class EvidenceRef(BaseModel):
+    source: str
+    locator: str
+    sha256: str | None = None
+
 
 class FunctionResult(BaseModel):
-    fn: FunctionName
-    abstained: bool = False
-    confidence: float = Field(ge=0.0, le=1.0)
+    function_name: str
+    profile: Literal["full", "lite"] = "full"
+    level_used: ReasoningLevel = ReasoningLevel.LEVEL_0_DETERMINISTIC
     observed_facts: list[str] = Field(default_factory=list)
     hypotheses: list[str] = Field(default_factory=list)
-    citations: list[str] = Field(default_factory=list)
-    model_hash: str = "unversioned"
+    counter_evidence: list[str] = Field(default_factory=list)
+    evidence_refs: list[EvidenceRef] = Field(default_factory=list)
+    abstained: bool = False
+    abstention_reason: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
