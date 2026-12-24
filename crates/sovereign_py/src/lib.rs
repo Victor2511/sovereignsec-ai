@@ -54,10 +54,54 @@ fn parse_services_xml(py: Python<'_>, xml_content: &str) -> PyResult<Vec<Py<PyDi
     Ok(out)
 }
 
+#[pyfunction]
+#[pyo3(signature = (raw_json, max_items=256))]
+fn parse_json_findings(
+    py: Python<'_>,
+    raw_json: &str,
+    max_items: usize,
+) -> PyResult<Vec<Py<PyDict>>> {
+    let records = ingest_rs::parse_json_findings(raw_json, max_items)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+
+    let mut out = Vec::with_capacity(records.len());
+    for rec in records {
+        let dict = PyDict::new_bound(py);
+        dict.set_item("kind", rec.kind)?;
+        dict.set_item("locator", rec.locator)?;
+        dict.set_item("summary", rec.summary)?;
+        out.push(dict.unbind());
+    }
+    Ok(out)
+}
+
+#[pyfunction]
+#[pyo3(signature = (raw_logs, source="log", max_lines=1024))]
+fn parse_log_lines(
+    py: Python<'_>,
+    raw_logs: &str,
+    source: &str,
+    max_lines: usize,
+) -> PyResult<Vec<Py<PyDict>>> {
+    let records = ingest_rs::parse_log_lines(raw_logs, source, max_lines);
+
+    let mut out = Vec::with_capacity(records.len());
+    for rec in records {
+        let dict = PyDict::new_bound(py);
+        dict.set_item("kind", rec.kind)?;
+        dict.set_item("locator", rec.locator)?;
+        dict.set_item("summary", rec.summary)?;
+        out.push(dict.unbind());
+    }
+    Ok(out)
+}
+
 #[pymodule]
 fn sovereign_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(redact_text, m)?)?;
     m.add_function(wrap_pyfunction!(verify_manifest_gate, m)?)?;
     m.add_function(wrap_pyfunction!(parse_services_xml, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_json_findings, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_log_lines, m)?)?;
     Ok(())
 }

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 import json
-from src.core_ai.contracts import EvidenceRef
+from typing import Any
 
+from src.core_ai.contracts import EvidenceRef
 
 try:
     import sovereign_py as _native  # type: ignore[import-not-found]
@@ -59,9 +59,6 @@ def native_verify_manifest(
     )
 
 
-
-
-
 def redact_json_payload(payload: dict[str, Any], mask_ipv4: bool = False) -> dict[str, Any]:
     raw_json = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     report = native_redact_text(raw_json, mask_ipv4=mask_ipv4)
@@ -90,6 +87,7 @@ def redact_json_payload(payload: dict[str, Any], mask_ipv4: bool = False) -> dic
         "categories_matched": list(report.get("categories_matched", [])),
     }
 
+
 def native_parse_services_xml(xml_content: str) -> dict[str, Any]:
     if not xml_content or not xml_content.strip():
         return {
@@ -109,6 +107,66 @@ def native_parse_services_xml(xml_content: str) -> dict[str, Any]:
         return {
             "ok": False,
             "reason": f"native_parse_error:{exc}",
+            "entries": [],
+        }
+    return {
+        "ok": True,
+        "reason": None,
+        "entries": [dict(e) for e in entries],
+    }
+
+
+def native_parse_json_findings(raw_json: str, max_items: int = 256) -> dict[str, Any]:
+    if not raw_json or not raw_json.strip():
+        return {
+            "ok": False,
+            "reason": "empty_json_input",
+            "entries": [],
+        }
+    if _native is None or not hasattr(_native, "parse_json_findings"):
+        return {
+            "ok": False,
+            "reason": "native_json_parser_unavailable",
+            "entries": [],
+        }
+    try:
+        entries = _native.parse_json_findings(raw_json, max_items=max_items)
+    except Exception as exc:  # pragma: no cover
+        return {
+            "ok": False,
+            "reason": f"native_json_parse_error:{exc}",
+            "entries": [],
+        }
+    return {
+        "ok": True,
+        "reason": None,
+        "entries": [dict(e) for e in entries],
+    }
+
+
+def native_parse_log_lines(
+    raw_logs: str,
+    source: str = "log",
+    max_lines: int = 1024,
+) -> dict[str, Any]:
+    if not raw_logs or not raw_logs.strip():
+        return {
+            "ok": False,
+            "reason": "empty_log_input",
+            "entries": [],
+        }
+    if _native is None or not hasattr(_native, "parse_log_lines"):
+        return {
+            "ok": False,
+            "reason": "native_log_parser_unavailable",
+            "entries": [],
+        }
+    try:
+        entries = _native.parse_log_lines(raw_logs, source=source, max_lines=max_lines)
+    except Exception as exc:  # pragma: no cover
+        return {
+            "ok": False,
+            "reason": f"native_log_parse_error:{exc}",
             "entries": [],
         }
     return {
@@ -177,6 +235,113 @@ def services_xml_to_evidence_refs(
 
     return refs, items
 
+
+def telemetry_records_to_evidence_refs(
+    entries: list[dict[str, Any]],
+    *,
+    source: str,
+) -> tuple[list[EvidenceRef], list[dict[str, Any]]]:
+    refs: list[EvidenceRef] = []
+    items: list[dict[str, Any]] = []
+
+    for entry in entries:
+        kind = str(entry.get("kind") or "telemetry").strip()
+        locator = str(entry.get("locator") or "").strip()
+        summary = str(entry.get("summary") or "").strip()
+
+        refs.append(EvidenceRef(source=source, locator=locator))
+        items.append(
+            {
+                "source": source,
+                "locator": locator,
+                "kind": kind,
+                "summary": summary,
+            }
+        )
+
+    return refs, items
+
+
+def json_findings_to_evidence_refs(
+    raw_json: str,
+    *,
+    source: str = "bloodhound_json",
+    max_items: int = 256,
+    audit_db: Any = None,
+    profile: str = "full",
+    level: int = 0,
+    fail_closed: bool = True,
+) -> tuple[list[EvidenceRef], list[dict[str, Any]]]:
+    parsed = native_parse_json_findings(raw_json, max_items=max_items)
+    if not parsed.get("ok"):
+        reason = str(parsed.get("reason", "native_json_parse_failed"))
+        if audit_db is not None:
+            audit_db.log_event(
+                event_type="json_ingest_blocked",
+                task="json_findings_to_evidence_refs",
+                profile=profile,
+                level=level,
+                details={"source": source, "reason": reason},
+            )
+        if fail_closed:
+            raise RuntimeError(f"JSON findings parse failed: {reason}")
+        return [], []
+
+    refs, items = telemetry_records_to_evidence_refs(parsed.get("entries", []), source=source)
+    if audit_db is not None:
+        audit_db.log_event(
+            event_type="json_findings_ingested",
+            task="json_findings_to_evidence_refs",
+            profile=profile,
+            level=level,
+            details={
+                "source": source,
+                "count": len(refs),
+                "locators": [r.locator for r in refs[:50]],
+            },
+        )
+    return refs, items
+
+
+def log_lines_to_evidence_refs(
+    raw_logs: str,
+    *,
+    source: str = "sysmon_logs",
+    max_lines: int = 1024,
+    audit_db: Any = None,
+    profile: str = "full",
+    level: int = 0,
+    fail_closed: bool = True,
+) -> tuple[list[EvidenceRef], list[dict[str, Any]]]:
+    parsed = native_parse_log_lines(raw_logs, source=source, max_lines=max_lines)
+    if not parsed.get("ok"):
+        reason = str(parsed.get("reason", "native_log_parse_failed"))
+        if audit_db is not None:
+            audit_db.log_event(
+                event_type="log_ingest_blocked",
+                task="log_lines_to_evidence_refs",
+                profile=profile,
+                level=level,
+                details={"source": source, "reason": reason},
+            )
+        if fail_closed:
+            raise RuntimeError(f"Log lines parse failed: {reason}")
+        return [], []
+
+    refs, items = telemetry_records_to_evidence_refs(parsed.get("entries", []), source=source)
+    if audit_db is not None:
+        audit_db.log_event(
+            event_type="log_lines_ingested",
+            task="log_lines_to_evidence_refs",
+            profile=profile,
+            level=level,
+            details={
+                "source": source,
+                "count": len(refs),
+                "locators": [r.locator for r in refs[:50]],
+            },
+        )
+    return refs, items
 
 
 @dataclass(frozen=True)

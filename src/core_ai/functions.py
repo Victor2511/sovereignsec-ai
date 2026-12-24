@@ -3,8 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Literal, Protocol
 
-from src.storage.native_bridge import services_xml_to_evidence_refs
-
 from .contracts import EvidenceRef, FunctionResult, ReasoningLevel
 from .reasoning import BackendRunner, execute_reasoning
 
@@ -31,6 +29,26 @@ class FunctionAdapters:
     retriever: NormativeRetriever | None = None
     validator: Callable[[FunctionResult], tuple[bool, str | None]] | None = None
     allow_gemma26b_fallback: bool = False
+
+
+def _sanitize_telemetry_items(
+    items: list[dict[str, Any]],
+    *,
+    mask_ipv4: bool = False,
+) -> list[dict[str, Any]]:
+    from src.storage.native_bridge import native_redact_text
+
+    sanitized: list[dict[str, Any]] = []
+    for item in items:
+        copied = dict(item)
+        summary = copied.get("summary")
+        if isinstance(summary, str) and summary:
+            red = native_redact_text(summary, mask_ipv4=mask_ipv4)
+            if not red.get("abstained"):
+                copied["summary"] = red["redacted_text"]
+                copied["redaction_findings"] = int(red.get("findings_count", 0))
+        sanitized.append(copied)
+    return sanitized
 
 
 def analizar_evidencia(
@@ -83,6 +101,8 @@ def analizar_evidencia_xml(
     profile: Literal["full", "lite"] = "full",
     level: ReasoningLevel = ReasoningLevel.LEVEL_1_SHORT_SYNTHESIS,
 ) -> FunctionResult:
+    from src.storage.native_bridge import services_xml_to_evidence_refs
+
     refs, items = services_xml_to_evidence_refs(
         xml_content,
         source=source,
@@ -92,6 +112,64 @@ def analizar_evidencia_xml(
         fail_closed=True,
     )
     result = analizar_evidencia(items, adapters, profile=profile, level=level)
+    if not result.evidence_refs:
+        result.evidence_refs = refs
+    return result
+
+
+def analizar_evidencia_json(
+    raw_json: str,
+    adapters: FunctionAdapters,
+    *,
+    audit_db: Any = None,
+    source: str = "bloodhound_json",
+    max_items: int = 256,
+    mask_ipv4: bool = False,
+    profile: Literal["full", "lite"] = "full",
+    level: ReasoningLevel = ReasoningLevel.LEVEL_1_SHORT_SYNTHESIS,
+) -> FunctionResult:
+    from src.storage.native_bridge import json_findings_to_evidence_refs
+
+    refs, items = json_findings_to_evidence_refs(
+        raw_json,
+        source=source,
+        max_items=max_items,
+        audit_db=audit_db,
+        profile=profile,
+        level=int(level),
+        fail_closed=True,
+    )
+    safe_items = _sanitize_telemetry_items(items, mask_ipv4=mask_ipv4)
+    result = analizar_evidencia(safe_items, adapters, profile=profile, level=level)
+    if not result.evidence_refs:
+        result.evidence_refs = refs
+    return result
+
+
+def analizar_evidencia_logs(
+    raw_logs: str,
+    adapters: FunctionAdapters,
+    *,
+    audit_db: Any = None,
+    source: str = "sysmon_logs",
+    max_lines: int = 1024,
+    mask_ipv4: bool = False,
+    profile: Literal["full", "lite"] = "full",
+    level: ReasoningLevel = ReasoningLevel.LEVEL_1_SHORT_SYNTHESIS,
+) -> FunctionResult:
+    from src.storage.native_bridge import log_lines_to_evidence_refs
+
+    refs, items = log_lines_to_evidence_refs(
+        raw_logs,
+        source=source,
+        max_lines=max_lines,
+        audit_db=audit_db,
+        profile=profile,
+        level=int(level),
+        fail_closed=True,
+    )
+    safe_items = _sanitize_telemetry_items(items, mask_ipv4=mask_ipv4)
+    result = analizar_evidencia(safe_items, adapters, profile=profile, level=level)
     if not result.evidence_refs:
         result.evidence_refs = refs
     return result

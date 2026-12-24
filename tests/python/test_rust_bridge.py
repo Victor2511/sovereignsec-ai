@@ -16,9 +16,14 @@ from src.core_ai.reasoning import (
 from src.storage.audit_db import AuditDB, compute_cache_key
 from src.storage.native_bridge import (
     bridge_status,
+    json_findings_to_evidence_refs,
+    log_lines_to_evidence_refs,
+    native_parse_json_findings,
+    native_parse_log_lines,
     native_parse_services_xml,
     native_redact_text,
     native_verify_manifest,
+    services_xml_to_evidence_refs,
 )
 
 
@@ -247,10 +252,7 @@ def test_native_parse_services_xml_edge_cases() -> None:
     assert parsed["entries"][1]["service_name"] == "unknown"
 
 
-
 def test_services_xml_to_evidence_refs_and_audit(tmp_path: Path) -> None:
-    from src.storage.native_bridge import services_xml_to_evidence_refs
-
     sample_xml = """
     <nmaprun>
       <host>
@@ -278,5 +280,215 @@ def test_services_xml_to_evidence_refs_and_audit(tmp_path: Path) -> None:
 
         with pytest.raises(RuntimeError, match="empty_xml_input"):
             services_xml_to_evidence_refs("   ", audit_db=db)
+    finally:
+        db.close()
+
+
+def test_native_parse_json_and_logs_to_evidence_refs(tmp_path: Path) -> None:
+    empty_json = native_parse_json_findings("  ")
+    assert empty_json["ok"] is False
+    assert empty_json["reason"] == "empty_json_input"
+
+    empty_logs = native_parse_log_lines("\n\t")
+    assert empty_logs["ok"] is False
+    assert empty_logs["reason"] == "empty_log_input"
+
+    db = AuditDB(tmp_path / "audit.sqlite3")
+    try:
+        json_payload = '[{"name":"DC01.corp.local"},{"summary":"Unconstrained delegation"}]'
+        j_refs, j_items = json_findings_to_evidence_refs(
+            json_payload,
+            source="bloodhound_json",
+            max_items=1,
+            audit_db=db,
+        )
+        assert len(j_refs) == 1
+        assert j_refs[0].locator == "json[0]"
+        assert j_items[0]["summary"] == "DC01.corp.local"
+
+        raw_logs = "\n EventID=4624 host=dc01 \r\n\r\n EventID=4769 spn=MSSQLSvc \n"
+        l_refs, l_items = log_lines_to_evidence_refs(
+            raw_logs,
+            source="sysmon",
+            max_lines=10,
+            audit_db=db,
+        )
+        assert [r.locator for r in l_refs] == ["sysmon:L2", "sysmon:L4"]
+        assert l_items[1]["kind"] == "log_line"
+
+        with pytest.raises(RuntimeError, match="empty_json_input"):
+            json_findings_to_evidence_refs("", audit_db=db)
+
+        with pytest.raises(RuntimeError, match="empty_log_input"):
+            log_lines_to_evidence_refs("", audit_db=db)
+
+        ingested = db._conn.execute(
+            "SELECT event_type FROM audit_events WHERE event_type IN ('json_findings_ingested', 'log_lines_ingested')"
+        ).fetchall()
+        assert len(ingested) == 2
+
+        blocked = db._conn.execute(
+            "SELECT event_type FROM audit_events WHERE event_type IN ('json_ingest_blocked', 'log_ingest_blocked')"
+        ).fetchall()
+        assert len(blocked) == 2
+    finally:
+        db.close()
+
+
+def test_analizar_evidencia_json_and_logs_redact_before_reasoning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core_ai.contracts import FunctionResult
+    from src.core_ai.functions import (
+        FunctionAdapters,
+        analizar_evidencia_json,
+        analizar_evidencia_logs,
+    )
+
+    seen_calls: list[dict] = []
+
+    def _fake_execute_reasoning(
+        *,
+        task: str,
+        context: dict,
+        profile: str,
+        requested_level: ReasoningLevel,
+        **kwargs,
+    ):
+        seen_calls.append({"task": task, "context": context})
+        return FunctionResult(
+            function_name=task,
+            profile=profile,
+            level_used=requested_level,
+            observed_facts=["ok"],
+            abstained=False,
+            payload=context,
+        )
+
+    monkeypatch.setattr("src.core_ai.functions.execute_reasoning", _fake_execute_reasoning)
+
+    db = AuditDB(tmp_path / "audit.sqlite3")
+    try:
+        adapters = FunctionAdapters(runner=BackendRunner(audit_db=db))
+
+        json_res = analizar_evidencia_json(
+            '[{"name":"token=secreto_bh_001 host=10.10.0.9"}]',
+            adapters,
+            audit_db=db,
+            source="bloodhound_json",
+        )
+        assert json_res.abstained is False
+        assert [r.locator for r in json_res.evidence_refs] == ["json[0]"]
+
+        logs_res = analizar_evidencia_logs(
+            "EventID=4624 api_key=secreto_sysmon_777 src=10.10.0.9\n",
+            adapters,
+            audit_db=db,
+            source="sysmon",
+            mask_ipv4=True,
+        )
+        assert logs_res.abstained is False
+        assert [r.locator for r in logs_res.evidence_refs] == ["sysmon:L1"]
+
+        serialized = str(seen_calls)
+        assert "secreto_bh_001" not in serialized
+        assert "secreto_sysmon_777" not in serialized
+
+        json_item = seen_calls[0]["context"]["items"][0]
+        log_item = seen_calls[1]["context"]["items"][0]
+        assert json_item["redaction_findings"] >= 1
+        assert log_item["redaction_findings"] >= 1
+        assert "secreto_sysmon_777" not in log_item["summary"]
+
+        with pytest.raises(RuntimeError, match="empty_json_input"):
+            analizar_evidencia_json("   ", adapters, audit_db=db)
+
+        with pytest.raises(RuntimeError, match="empty_log_input"):
+            analizar_evidencia_logs("   ", adapters, audit_db=db)
+    finally:
+        db.close()
+
+
+def test_runtime_manifest_gate_missing_artifact_and_no_fallback(tmp_path: Path) -> None:
+    missing_path = tmp_path / "missing_model.onnx"
+
+    gate_missing = native_verify_manifest(
+        artifact_id="missing_onnx",
+        sha256_hex="0" * 64,
+        artifact_path=str(missing_path),
+        expected_bytes=128,
+        allow_fallback=False,
+    )
+    assert gate_missing["allowed"] is False
+    assert gate_missing["reason"] != "allowed"
+
+    db = AuditDB(tmp_path / "audit.sqlite3")
+    try:
+        with pytest.raises(ManifestVerificationError):
+            verify_model_artifact_or_raise(
+                artifact_id="missing_onnx",
+                sha256_hex="0" * 64,
+                artifact_path=missing_path,
+                expected_bytes=128,
+                audit_db=db,
+                task="detectar_anomalia",
+                profile="full",
+                level=0,
+            )
+
+        blocked = db._conn.execute(
+            "SELECT event_type FROM audit_events WHERE event_type = 'manifest_gate_blocked'"
+        ).fetchall()
+        assert len(blocked) == 1
+    finally:
+        db.close()
+
+
+def test_analizar_evidencia_logs_masks_ipv4_when_enabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core_ai.contracts import FunctionResult
+    from src.core_ai.functions import FunctionAdapters, analizar_evidencia_logs
+
+    captured: list[dict] = []
+
+    def _fake_execute_reasoning(
+        *,
+        task: str,
+        context: dict,
+        profile: str,
+        requested_level: ReasoningLevel,
+        **kwargs,
+    ):
+        captured.append(context)
+        return FunctionResult(
+            function_name=task,
+            profile=profile,
+            level_used=requested_level,
+            observed_facts=["ok"],
+            abstained=False,
+            payload=context,
+        )
+
+    monkeypatch.setattr("src.core_ai.functions.execute_reasoning", _fake_execute_reasoning)
+
+    db = AuditDB(tmp_path / "audit.sqlite3")
+    try:
+        adapters = FunctionAdapters(runner=BackendRunner(audit_db=db))
+        res = analizar_evidencia_logs(
+            "EventID=4624 src=10.10.0.9 token=secreto_ipv4_001\n",
+            adapters,
+            audit_db=db,
+            source="sysmon",
+            mask_ipv4=True,
+        )
+        assert res.abstained is False
+        summary = captured[0]["items"][0]["summary"]
+        assert "10.10.0.9" not in summary
+        assert "secreto_ipv4_001" not in summary
+        assert "[REDACTED_IP]" in summary
+        assert "[REDACTED_SECRET]" in summary
     finally:
         db.close()
