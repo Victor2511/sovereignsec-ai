@@ -27,6 +27,8 @@ class ModelArtifactManifest:
 
 ValidatorCallable = Callable[[FunctionResult], tuple[bool, str | None]]
 
+GEMMA26B_FALLBACK_MODEL = "gemma26b-dsh:latest"
+
 
 def verify_model_artifact_or_raise(
     *,
@@ -69,6 +71,16 @@ def verify_model_artifact_or_raise(
         )
 
     return gate.computed_sha256
+
+
+def _resolve_profile_level(
+    profile: str,
+    requested: ReasoningLevel,
+) -> tuple[ReasoningLevel, bool]:
+    """Aplica presupuesto de niveles 0-2 según perfil (full vs. lite)."""
+    if profile == "lite" and requested == ReasoningLevel.LEVEL_2_DEEP_CORRELATION:
+        return ReasoningLevel.LEVEL_1_SHORT_SYNTHESIS, True
+    return requested, False
 
 
 class BackendRunner:
@@ -190,9 +202,11 @@ def _coerce_runner_result(
             profile=profile,
             level_used=effective_level,
             observed_facts=facts,
+            hypotheses=list(raw.get("hypotheses") or []),
+            counter_evidence=list(raw.get("counter_evidence") or []),
+            confidence=raw.get("confidence"),
             abstained=bool(raw.get("abstained", False)),
             abstention_reason=raw.get("abstention_reason"),
-            counter_evidence=list(raw.get("counter_evidence") or []),
             payload=merged_payload,
         )
     return FunctionResult(
@@ -221,8 +235,11 @@ def execute_reasoning(
     audit_db: AuditDB | None = None,
 ) -> FunctionResult:
     fn_name = task or function_name or "unknown_task"
-    effective_level = requested_level or level or ReasoningLevel.LEVEL_0_DETERMINISTIC
+    raw_level = requested_level or level or ReasoningLevel.LEVEL_0_DETERMINISTIC
+    effective_level, level_downgraded = _resolve_profile_level(profile, raw_level)
     ctx = dict(context or {})
+    if level_downgraded:
+        ctx["level_downgraded_from"] = int(raw_level)
     db = audit_db or getattr(runner, "audit_db", None)
 
     if manifest is not None:
@@ -294,32 +311,35 @@ def execute_reasoning(
         and effective_level == ReasoningLevel.LEVEL_2_DEEP_CORRELATION
         and allow_gemma26b_fallback
     ):
+        fallback_raw: Any = None
         if hasattr(runner, "run_fallback"):
-            result = _coerce_runner_result(
-                runner.run_fallback(fn_name, ctx, model="gemma26b-dsh:latest"),
-                fn_name=fn_name,
-                profile=profile,
-                effective_level=effective_level,
-                ctx=ctx,
-            )
+            fallback_raw = runner.run_fallback(fn_name, ctx, model=GEMMA26B_FALLBACK_MODEL)
         elif hasattr(runner, "run_gemma26b"):
-            result = _coerce_runner_result(
-                runner.run_gemma26b(fn_name, ctx, profile=profile, level=effective_level),
-                fn_name=fn_name,
-                profile=profile,
-                effective_level=effective_level,
-                ctx=ctx,
-            )
+            fallback_raw = runner.run_gemma26b(fn_name, ctx, profile=profile, level=effective_level)
         elif hasattr(runner, "fallback_result") and runner.fallback_result is not None:
             if hasattr(runner, "fallback_calls") and isinstance(runner.fallback_calls, list):
-                runner.fallback_calls.append("gemma26b-dsh:latest")
+                runner.fallback_calls.append(GEMMA26B_FALLBACK_MODEL)
+            fallback_raw = runner.fallback_result
+
+        if fallback_raw is not None:
             result = _coerce_runner_result(
-                runner.fallback_result,
+                fallback_raw,
                 fn_name=fn_name,
                 profile=profile,
                 effective_level=effective_level,
                 ctx=ctx,
             )
+            if db is not None:
+                db.log_event(
+                    event_type="gemma26b_fallback_invoked",
+                    task=fn_name,
+                    profile=profile,
+                    level=int(effective_level),
+                    details={"model": GEMMA26B_FALLBACK_MODEL, "abstained": result.abstained},
+                )
+
+    if level_downgraded and isinstance(result.payload, dict):
+        result.payload.setdefault("level_downgraded_from", int(raw_level))
 
     if not result.abstained and not result.observed_facts:
         return FunctionResult(

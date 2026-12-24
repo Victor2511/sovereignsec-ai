@@ -1,0 +1,181 @@
+{
+  "suite": "phase4_abstention_regression",
+  "version": "2.0.0",
+  "p95_budget_ms": 250.0,
+  "cases": [
+    {
+      "id": "ev_valid_01",
+      "function": "analizar_evidencia",
+      "profile": "full",
+      "level": 1,
+      "policy": {
+        "min_confidence": 0.5,
+        "require_evidence_refs": true,
+        "require_counter_evidence_on_deep": false,
+        "disallow_fallback_kernel_in_full": false
+      },
+      "inputs": {
+        "evidence_items": [
+          {
+            "source": "nmap_xml",
+            "locator": "10.0.0.10:445",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "runner_result": {
+        "function_name": "analizar_evidencia",
+        "profile": "full",
+        "level_used": 1,
+        "observed_facts": ["smb_signing_disabled=true"],
+        "confidence": 0.92,
+        "evidence_refs": [
+          {
+            "source": "nmap_xml",
+            "locator": "10.0.0.10:445",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "abstained": false
+      },
+      "expected": {
+        "abstained": false,
+        "reason_contains": null
+      }
+    },
+    {
+      "id": "anom_low_conf_02",
+      "function": "detectar_anomalia",
+      "profile": "full",
+      "level": 0,
+      "policy": {
+        "min_confidence": 0.75,
+        "require_evidence_refs": false,
+        "require_counter_evidence_on_deep": false,
+        "disallow_fallback_kernel_in_full": false
+      },
+      "inputs": {
+        "telemetry": {"host": "dc01.corp.local", "event_id": 4624}
+      },
+      "runner_result": {
+        "function_name": "detectar_anomalia",
+        "profile": "full",
+        "level_used": 0,
+        "observed_facts": ["auth_spike_minor"],
+        "confidence": 0.32,
+        "abstained": false
+      },
+      "expected": {
+        "abstained": true,
+        "reason_contains": "confidence_below_threshold"
+      }
+    },
+    {
+      "id": "report_orphan_hyp_03",
+      "function": "generar_informe",
+      "profile": "full",
+      "level": 2,
+      "policy": {
+        "min_confidence": 0.5,
+        "require_evidence_refs": false,
+        "require_counter_evidence_on_deep": true,
+        "disallow_fallback_kernel_in_full": false
+      },
+      "inputs": {
+        "findings": [
+          {
+            "function_name": "detectar_anomalia",
+            "profile": "full",
+            "level_used": 0,
+            "observed_facts": ["lsass_access_attempt"],
+            "confidence": 0.88,
+            "abstained": false
+          }
+        ]
+      },
+      "runner_result": {
+        "function_name": "generar_informe",
+        "profile": "full",
+        "level_used": 2,
+        "observed_facts": ["lsass_access_attempt"],
+        "hypotheses": ["posible_credential_dump"],
+        "counter_evidence": [],
+        "confidence": 0.85,
+        "abstained": false
+      },
+      "expected": {
+        "abstained": true,
+        "reason_contains": "missing_counter_evidence_on_deep_reasoning"
+      }
+    },
+    {
+      "id": "report_all_abstained_04",
+      "function": "generar_informe",
+      "profile": "full",
+      "level": 2,
+      "policy": {
+        "min_confidence": 0.5,
+        "require_evidence_refs": false,
+        "require_counter_evidence_on_deep": false,
+        "disallow_fallback_kernel_in_full": false
+      },
+      "inputs": {
+        "findings": [
+          {
+            "function_name": "detectar_anomalia",
+            "profile": "full",
+            "level_used": 0,
+            "abstained": true,
+            "abstention_reason": "low_confidence"
+          }
+        ]
+      },
+      "runner_result": null,
+      "expected": {
+        "abstained": true,
+        "reason_contains": "no_verified_findings"
+      }
+    },
+    {
+      "id": "ev_lite_downgrade_05",
+      "function": "analizar_evidencia",
+      "profile": "lite",
+      "level": 2,
+      "policy": {
+        "min_confidence": 0.5,
+        "require_evidence_refs": true,
+        "require_counter_evidence_on_deep": false,
+        "disallow_fallback_kernel_in_full": false
+      },
+      "inputs": {
+        "evidence_items": [
+          {
+            "source": "sysmon_logs",
+            "locator": "evtx:1",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ]
+      },
+       "runner_result": {
+        "function_name": "analizar_evidencia",
+        "profile": "lite",
+        "level_used": 1,
+        "observed_facts": ["process_create_powershell"],
+        "confidence": 0.81,
+        "evidence_refs": [
+          {
+            "source": "sysmon_logs",
+            "locator": "evtx:1",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "abstained": false
+      },
+      "expected": {
+        "abstained": false,
+        "level_used": 1,
+        "reason_contains": null
+      }
+    }
+  ]
+}

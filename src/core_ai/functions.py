@@ -5,6 +5,7 @@ from typing import Any, Callable, Literal, Protocol, Sequence
 
 from .contracts import EvidenceRef, FunctionResult, ReasoningLevel
 from .reasoning import BackendRunner, execute_reasoning
+from .validators import ValidationPolicy, ValidatorFn, build_default_validator
 
 
 class AnomalyDetector(Protocol):
@@ -28,8 +29,27 @@ class FunctionAdapters:
     safety_classifier: SafetyClassifier | None = None
     retriever: NormativeRetriever | None = None
     validator: Callable[[FunctionResult], tuple[bool, str | None]] | None = None
+    validation_policy: ValidationPolicy | None = None
     allow_gemma26b_fallback: bool = False
     kernel_bridge: Any | None = None
+
+
+def _resolve_validator(adapters: FunctionAdapters) -> ValidatorFn | None:
+    if adapters.validator is not None:
+        return adapters.validator
+    if adapters.validation_policy is not None:
+        return build_default_validator(adapters.validation_policy)
+    return None
+
+
+def _attach_kernel_payload(result: FunctionResult, context: dict[str, Any]) -> None:
+    payload = dict(result.payload) if isinstance(result.payload, dict) else {}
+    if "kernel_bridge" in context and "kernel_bridge" not in payload:
+        payload["kernel_bridge"] = context["kernel_bridge"]
+    if "kernel_similarity" in context and "kernel_similarity" not in payload:
+        payload["kernel_similarity"] = context["kernel_similarity"]
+    if payload:
+        result.payload = payload
 
 
 def _get_kernel_bridge(adapters: FunctionAdapters) -> Any:
@@ -155,7 +175,7 @@ def analizar_evidencia(
         profile=profile,
         requested_level=level,
         allow_gemma26b_fallback=adapters.allow_gemma26b_fallback,
-        validator=adapters.validator,
+        validator=_resolve_validator(adapters),
     )
     result.function_name = "analizar_evidencia"
     result.profile = profile
@@ -291,10 +311,11 @@ def detectar_anomalia(
         profile=profile,
         requested_level=level,
         allow_gemma26b_fallback=adapters.allow_gemma26b_fallback,
-        validator=adapters.validator,
+        validator=_resolve_validator(adapters),
     )
     result.function_name = "detectar_anomalia"
     result.profile = profile
+    _attach_kernel_payload(result, context)
     return result
 
 
@@ -317,7 +338,7 @@ def evaluar_ai_safety(
         profile=profile,
         requested_level=level,
         allow_gemma26b_fallback=adapters.allow_gemma26b_fallback,
-        validator=adapters.validator,
+        validator=_resolve_validator(adapters),
     )
     result.function_name = "evaluar_ai_safety"
     result.profile = profile
@@ -371,12 +392,13 @@ def mapear_grc(
         profile=profile,
         requested_level=level,
         allow_gemma26b_fallback=adapters.allow_gemma26b_fallback,
-        validator=adapters.validator,
+        validator=_resolve_validator(adapters),
     )
     result.function_name = "mapear_grc"
     result.profile = profile
     if not result.evidence_refs:
         result.evidence_refs = refs
+    _attach_kernel_payload(result, context)
     return result
 
 
@@ -414,7 +436,7 @@ def generar_informe(
         profile=profile,
         requested_level=effective_level,
         allow_gemma26b_fallback=adapters.allow_gemma26b_fallback,
-        validator=adapters.validator,
+        validator=_resolve_validator(adapters),
     )
     result.function_name = "generar_informe"
     result.profile = profile
