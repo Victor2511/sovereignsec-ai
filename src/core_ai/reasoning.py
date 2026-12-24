@@ -100,7 +100,7 @@ class BackendRunner:
                 level=int(level),
             )
             payload["manifest_sha256"] = digest
-        facts = [f"{k}={v}" for k, v in context.items() if v is not None]
+        facts = [f"{k}={v}" for k, v in payload.items() if v is not None]
         return FunctionResult(
             function_name=task,
             profile=profile,
@@ -124,6 +124,7 @@ class BackendRunner:
             level_used=level,
             observed_facts=[str(context)],
             abstained=False,
+            payload=dict(context),
         )
 
     def run_gemma26b(
@@ -140,6 +141,7 @@ class BackendRunner:
             level_used=level,
             observed_facts=[str(context)],
             abstained=False,
+            payload=dict(context),
         )
 
 
@@ -164,6 +166,43 @@ def _call_run_onnx(
             if "unexpected keyword argument" not in msg2 and "got an unexpected keyword" not in msg2:
                 raise
             return runner.run_onnx(fn_name, ctx)
+
+
+def _coerce_runner_result(
+    raw: Any,
+    *,
+    fn_name: str,
+    profile: str,
+    effective_level: ReasoningLevel,
+    ctx: dict[str, Any],
+) -> FunctionResult:
+    if isinstance(raw, FunctionResult):
+        return raw
+    if isinstance(raw, dict):
+        facts = list(raw.get("observed_facts") or [])
+        if not facts and raw.get("summary"):
+            facts = [str(raw["summary"])]
+        merged_payload = dict(ctx)
+        if isinstance(raw.get("payload"), dict):
+            merged_payload.update(raw["payload"])
+        return FunctionResult(
+            function_name=fn_name,
+            profile=profile,
+            level_used=effective_level,
+            observed_facts=facts,
+            abstained=bool(raw.get("abstained", False)),
+            abstention_reason=raw.get("abstention_reason"),
+            counter_evidence=list(raw.get("counter_evidence") or []),
+            payload=merged_payload,
+        )
+    return FunctionResult(
+        function_name=fn_name,
+        profile=profile,
+        level_used=effective_level,
+        observed_facts=[str(raw)] if raw is not None else [],
+        abstained=raw is None,
+        payload=dict(ctx),
+    )
 
 
 def execute_reasoning(
@@ -212,7 +251,23 @@ def execute_reasoning(
             )
 
     if runner is not None and hasattr(runner, "run_onnx"):
-        result = _call_run_onnx(runner, fn_name, ctx, profile, effective_level)
+        raw_result = _call_run_onnx(runner, fn_name, ctx, profile, effective_level)
+        result = _coerce_runner_result(
+            raw_result,
+            fn_name=fn_name,
+            profile=profile,
+            effective_level=effective_level,
+            ctx=ctx,
+        )
+    elif runner is not None and hasattr(runner, "run"):
+        raw_result = runner.run(fn_name, ctx, profile=profile, level=effective_level)
+        result = _coerce_runner_result(
+            raw_result,
+            fn_name=fn_name,
+            profile=profile,
+            effective_level=effective_level,
+            ctx=ctx,
+        )
     elif observed_facts:
         result = FunctionResult(
             function_name=fn_name,
@@ -240,13 +295,31 @@ def execute_reasoning(
         and allow_gemma26b_fallback
     ):
         if hasattr(runner, "run_fallback"):
-            result = runner.run_fallback(fn_name, ctx, model="gemma26b-dsh:latest")
+            result = _coerce_runner_result(
+                runner.run_fallback(fn_name, ctx, model="gemma26b-dsh:latest"),
+                fn_name=fn_name,
+                profile=profile,
+                effective_level=effective_level,
+                ctx=ctx,
+            )
         elif hasattr(runner, "run_gemma26b"):
-            result = runner.run_gemma26b(fn_name, ctx, profile=profile, level=effective_level)
+            result = _coerce_runner_result(
+                runner.run_gemma26b(fn_name, ctx, profile=profile, level=effective_level),
+                fn_name=fn_name,
+                profile=profile,
+                effective_level=effective_level,
+                ctx=ctx,
+            )
         elif hasattr(runner, "fallback_result") and runner.fallback_result is not None:
             if hasattr(runner, "fallback_calls") and isinstance(runner.fallback_calls, list):
                 runner.fallback_calls.append("gemma26b-dsh:latest")
-            result = runner.fallback_result
+            result = _coerce_runner_result(
+                runner.fallback_result,
+                fn_name=fn_name,
+                profile=profile,
+                effective_level=effective_level,
+                ctx=ctx,
+            )
 
     if not result.abstained and not result.observed_facts:
         return FunctionResult(

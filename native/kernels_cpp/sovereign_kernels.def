@@ -1,0 +1,4 @@
+LIBRARY sovereign_kernels
+EXPORTS
+    sovereign_dot_f32
+    sovereign_cosine_f32

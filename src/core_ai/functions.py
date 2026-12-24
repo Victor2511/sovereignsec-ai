@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Literal, Protocol
+from typing import Any, Callable, Literal, Protocol, Sequence
 
 from .contracts import EvidenceRef, FunctionResult, ReasoningLevel
 from .reasoning import BackendRunner, execute_reasoning
@@ -29,6 +29,58 @@ class FunctionAdapters:
     retriever: NormativeRetriever | None = None
     validator: Callable[[FunctionResult], tuple[bool, str | None]] | None = None
     allow_gemma26b_fallback: bool = False
+    kernel_bridge: Any | None = None
+
+
+def _get_kernel_bridge(adapters: FunctionAdapters) -> Any:
+    if adapters.kernel_bridge is not None:
+        return adapters.kernel_bridge
+    from src.intelligence.kernels_bridge import NativeKernelBridge
+
+    bridge = NativeKernelBridge()
+    adapters.kernel_bridge = bridge
+    return bridge
+
+
+def _kernel_status_dict(bridge: Any) -> dict[str, Any]:
+    status = getattr(bridge, "status", None)
+    if status is None:
+        return {"available": False, "backend": "unknown", "library_path": None, "load_error": None}
+    lib_path = getattr(status, "library_path", None)
+    return {
+        "available": bool(getattr(status, "available", False)),
+        "backend": str(getattr(status, "backend", "unknown")),
+        "library_path": str(lib_path) if lib_path is not None else None,
+        "load_error": getattr(status, "load_error", None),
+    }
+
+
+def _compute_vector_metrics(
+    bridge: Any,
+    query_vec: Sequence[float] | None,
+    candidate_vecs: list[dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    if not query_vec or not candidate_vecs:
+        return None
+    scored: list[dict[str, Any]] = []
+    for idx, entry in enumerate(candidate_vecs):
+        vec = entry.get("embedding") if isinstance(entry, dict) else None
+        if not isinstance(vec, Sequence) or len(vec) != len(query_vec):
+            continue
+        entry_id = str(entry.get("id", entry.get("control_id", idx)))
+        scored.append(
+            {
+                "id": entry_id,
+                "dot_f32": float(bridge.dot_f32(query_vec, vec)),
+                "cosine_f32": float(bridge.cosine_f32(query_vec, vec)),
+            }
+        )
+    scored.sort(key=lambda item: item["cosine_f32"], reverse=True)
+    return {
+        "kernel_status": _kernel_status_dict(bridge),
+        "candidates_scored": len(scored),
+        "scores": scored,
+    }
 
 
 def _sanitize_telemetry_items(
@@ -185,6 +237,17 @@ def detectar_anomalia(
     if adapters.anomaly_detector is not None:
         context["onnx_anomaly"] = adapters.anomaly_detector.score(telemetry)
 
+    bridge = _get_kernel_bridge(adapters)
+    context["kernel_bridge"] = _kernel_status_dict(bridge)
+
+    query_vec = telemetry.get("embedding")
+    baseline_vec = telemetry.get("baseline_embedding")
+    if isinstance(query_vec, Sequence) and isinstance(baseline_vec, Sequence) and len(query_vec) == len(baseline_vec) and len(query_vec) > 0:
+        context["kernel_similarity"] = {
+            "dot_f32": float(bridge.dot_f32(query_vec, baseline_vec)),
+            "cosine_f32": float(bridge.cosine_f32(query_vec, baseline_vec)),
+        }
+
     result = execute_reasoning(
         task="detectar_anomalia",
         context=context,
@@ -231,6 +294,8 @@ def mapear_grc(
     top_k: int = 5,
     profile: Literal["full", "lite"] = "full",
     level: ReasoningLevel = ReasoningLevel.LEVEL_1_SHORT_SYNTHESIS,
+    *,
+    query_embedding: Sequence[float] | None = None,
 ) -> FunctionResult:
     hits = adapters.retriever.retrieve(query, top_k=top_k) if adapters.retriever is not None else []
     refs = [
@@ -241,7 +306,17 @@ def mapear_grc(
         )
         for h in hits
     ]
-    context = {"query": query, "retrieved_controls": hits}
+
+    bridge = _get_kernel_bridge(adapters)
+    vector_metrics = _compute_vector_metrics(bridge, query_embedding, hits)
+
+    context: dict[str, Any] = {
+        "query": query,
+        "retrieved_controls": hits,
+        "kernel_bridge": _kernel_status_dict(bridge),
+    }
+    if vector_metrics is not None:
+        context["kernel_similarity"] = vector_metrics
 
     result = execute_reasoning(
         task="mapear_grc",

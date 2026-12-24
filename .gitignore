@@ -36,3 +36,16 @@ outputs/
 .idea/
 .DS_Store
 Thumbs.db
+
+# C++
+build/
+build/cpp/*
+build/cpp/*.exp
+build/cpp/*.lib
+build/cpp/*.obj
+build/cpp/*.exp
+build/cpp/*.lib
+build/cpp/*.a
+build/cpp/*.dll
+build/cpp/*.so
+build/cpp/*.dylib
