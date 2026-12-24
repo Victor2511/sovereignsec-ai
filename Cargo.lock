@@ -364,6 +364,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sovereign_py"
+version = "0.2.0"
+dependencies = [
+ "ingest_rs",
+ "pyo3",
+ "redactor_rs",
+ "runtime_rs",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"

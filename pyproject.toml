@@ -1,20 +1,29 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "sovereignsec-ai"
-version = "2.0.0-alpha"
-description = "Plataforma soberana de ciberseguridad con núcleo unificado por funciones (Rust, C++, Python)."
-readme = "README.md"
-requires-python = ">=3.12"
+version = "0.2.0.dev2"
+description = "SovereignSec AI v2.0 unified core with fail-closed reasoning gates and hybrid Rust/Python IO"
+requires-python = ">=3.11"
+authors = [
+    { name = "Victor Gabriel Rojas Garcia" }
+]
 dependencies = [
-    "pydantic>=2.8.0",
-    "pyyaml>=6.0.1",
-    "python-dotenv>=1.0.1",
-    "numpy>=1.26.0",
-    "onnxruntime>=1.19.0",
-    "chromadb>=0.5.0",
-    "streamlit>=1.38.0",
-    "httpx>=0.27.0",
+    "pydantic>=2.0",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
 [tool.pytest.ini_options]
-pythonpath = ["src"]
 testpaths = ["tests/python"]
+pythonpath = ["."]
+addopts = "-ra"

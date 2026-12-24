@@ -4,6 +4,7 @@ members = [
     "crates/ingest_rs",
     "crates/redactor_rs",
     "crates/runtime_rs",
+    "crates/sovereign_py",
 ]
 
 [workspace.package]

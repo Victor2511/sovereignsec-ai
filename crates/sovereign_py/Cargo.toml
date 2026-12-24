@@ -1,0 +1,14 @@
+[package]
+name = "sovereign_py"
+version = "0.2.0"
+edition = "2021"
+
+[lib]
+name = "sovereign_py"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.22", features = ["extension-module"] }
+redactor_rs = { path = "../redactor_rs" }
+runtime_rs = { path = "../runtime_rs" }
+ingest_rs = { path = "../ingest_rs" }
