@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 import json
+from src.core_ai.contracts import EvidenceRef
+
 
 try:
     import sovereign_py as _native  # type: ignore[import-not-found]
@@ -89,18 +91,92 @@ def redact_json_payload(payload: dict[str, Any], mask_ipv4: bool = False) -> dic
     }
 
 def native_parse_services_xml(xml_content: str) -> dict[str, Any]:
+    if not xml_content or not xml_content.strip():
+        return {
+            "ok": False,
+            "reason": "empty_xml_input",
+            "entries": [],
+        }
     if _native is None:
         return {
             "ok": False,
             "reason": "native_bridge_unavailable",
             "entries": [],
         }
-    entries = _native.parse_services_xml(xml_content)
+    try:
+        entries = _native.parse_services_xml(xml_content)
+    except Exception as exc:  # pragma: no cover
+        return {
+            "ok": False,
+            "reason": f"native_parse_error:{exc}",
+            "entries": [],
+        }
     return {
         "ok": True,
         "reason": None,
-        "entries": entries,
+        "entries": [dict(e) for e in entries],
     }
+
+
+def services_xml_to_evidence_refs(
+    xml_content: str,
+    *,
+    source: str = "nmap_xml",
+    audit_db: Any = None,
+    profile: str = "full",
+    level: int = 0,
+    fail_closed: bool = True,
+) -> tuple[list[EvidenceRef], list[dict[str, Any]]]:
+    parsed = native_parse_services_xml(xml_content)
+    if not parsed.get("ok"):
+        reason = str(parsed.get("reason", "native_parse_failed"))
+        if audit_db is not None:
+            audit_db.log_event(
+                event_type="services_xml_blocked",
+                task="services_xml_to_evidence_refs",
+                profile=profile,
+                level=level,
+                details={"source": source, "reason": reason},
+            )
+        if fail_closed:
+            raise RuntimeError(f"Services XML parse failed: {reason}")
+        return [], []
+
+    refs: list[EvidenceRef] = []
+    items: list[dict[str, Any]] = []
+
+    for entry in parsed.get("entries", []):
+        protocol = str(entry.get("protocol") or "tcp").strip().lower()
+        port = int(entry["port"])
+        service_name = str(entry.get("service_name") or "unknown").strip()
+        locator = f"{protocol}/{port}"
+
+        refs.append(EvidenceRef(source=source, locator=locator))
+        items.append(
+            {
+                "source": source,
+                "locator": locator,
+                "protocol": protocol,
+                "port": port,
+                "service_name": service_name,
+            }
+        )
+
+    if audit_db is not None:
+        audit_db.log_event(
+            event_type="services_xml_ingested",
+            task="services_xml_to_evidence_refs",
+            profile=profile,
+            level=level,
+            details={
+                "source": source,
+                "count": len(refs),
+                "locators": [r.locator for r in refs[:50]],
+            },
+        )
+
+    return refs, items
+
 
 
 @dataclass(frozen=True)

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Literal, Protocol
 
+from src.storage.native_bridge import services_xml_to_evidence_refs
+
 from .contracts import EvidenceRef, FunctionResult, ReasoningLevel
 from .reasoning import BackendRunner, execute_reasoning
 
@@ -67,6 +69,29 @@ def analizar_evidencia(
     )
     result.function_name = "analizar_evidencia"
     result.profile = profile
+    if not result.evidence_refs:
+        result.evidence_refs = refs
+    return result
+
+
+def analizar_evidencia_xml(
+    xml_content: str,
+    adapters: FunctionAdapters,
+    *,
+    audit_db: Any = None,
+    source: str = "nmap_xml",
+    profile: Literal["full", "lite"] = "full",
+    level: ReasoningLevel = ReasoningLevel.LEVEL_1_SHORT_SYNTHESIS,
+) -> FunctionResult:
+    refs, items = services_xml_to_evidence_refs(
+        xml_content,
+        source=source,
+        audit_db=audit_db,
+        profile=profile,
+        level=int(level),
+        fail_closed=True,
+    )
+    result = analizar_evidencia(items, adapters, profile=profile, level=level)
     if not result.evidence_refs:
         result.evidence_refs = refs
     return result

@@ -219,3 +219,64 @@ def test_execute_reasoning_manifest_gate_attaches_hash_and_abstains_on_tamper(
         assert "size_mismatch" in size_res.abstention_reason
     finally:
         db.close()
+
+
+def test_native_parse_services_xml_edge_cases() -> None:
+    empty_res = native_parse_services_xml("   ")
+    assert empty_res["ok"] is False
+    assert empty_res["reason"] == "empty_xml_input"
+
+    sample_xml = """
+    <nmaprun>
+      <host>
+        <ports>
+          <port protocol="tcp" portid="445">
+            <state state="open"/>
+            <service name="microsoft-ds"/>
+          </port>
+          <port protocol="tcp" portid="3389"/>
+        </ports>
+      </host>
+    </nmaprun>
+    """
+    parsed = native_parse_services_xml(sample_xml)
+    assert parsed["ok"] is True
+    assert len(parsed["entries"]) == 2
+    assert parsed["entries"][0]["service_name"] == "microsoft-ds"
+    assert parsed["entries"][1]["port"] == 3389
+    assert parsed["entries"][1]["service_name"] == "unknown"
+
+
+
+def test_services_xml_to_evidence_refs_and_audit(tmp_path: Path) -> None:
+    from src.storage.native_bridge import services_xml_to_evidence_refs
+
+    sample_xml = """
+    <nmaprun>
+      <host>
+        <ports>
+          <port protocol="tcp" portid="445">
+            <state state="open"/>
+            <service name="microsoft-ds"/>
+          </port>
+          <port portid="3389"/>
+        </ports>
+      </host>
+    </nmaprun>
+    """
+    db = AuditDB(tmp_path / "audit.sqlite3")
+    try:
+        refs, items = services_xml_to_evidence_refs(sample_xml, audit_db=db)
+        assert [r.locator for r in refs] == ["tcp/445", "tcp/3389"]
+        assert items[0]["service_name"] == "microsoft-ds"
+        assert items[1]["service_name"] == "unknown"
+
+        events = db._conn.execute(
+            "SELECT event_type FROM audit_events WHERE event_type = 'services_xml_ingested'"
+        ).fetchall()
+        assert len(events) == 1
+
+        with pytest.raises(RuntimeError, match="empty_xml_input"):
+            services_xml_to_evidence_refs("   ", audit_db=db)
+    finally:
+        db.close()
