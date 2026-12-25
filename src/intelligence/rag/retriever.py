@@ -1,32 +1,44 @@
 """Selección, saneamiento y orden estable de controles en los dos perfiles."""
 
+from __future__ import annotations
+
+from collections.abc import Callable
 from itertools import zip_longest
 from typing import Protocol
-
-from src.privacy.aegisdoc import AegisDoc, Sensitivity
 
 
 class ControlStore(Protocol):
     def query_controls(self, text: str, /) -> list[str]: ...
 
 
+SanitizerFn = Callable[[str], str]
+
+
+def _default_sanitize(text: str) -> str:
+    return text
+
+
 def retrieve_controls(
-    store: ControlStore, query: str, *, aegisdoc: AegisDoc, top_k: int, sensitivity: Sensitivity = "internal",
+    store: ControlStore,
+    query: str,
+    *,
+    top_k: int,
+    sanitize: SanitizerFn = _default_sanitize,
 ) -> list[str]:
     """Obtiene las referencias locales para una consulta del agente."""
-    # Mantener los almacenes del MVP que solo implementan query_controls.
     if hasattr(type(store), "query_context_controls"):
-        results = store.query_context_controls(query)
+        results = store.query_context_controls(query)  # type: ignore[attr-defined]
     else:
         results = store.query_controls(query)
-    return [
-        aegisdoc.sanitize(control, sensitivity=sensitivity).sanitized_context
-        for control in results[:top_k]
-    ]
+    return [sanitize(control) for control in results[:top_k]]
 
 
 def merge_controls(
-    previous: list[str], current: list[str], *, summarize_all: bool, top_k: int,
+    previous: list[str],
+    current: list[str],
+    *,
+    summarize_all: bool,
+    top_k: int,
 ) -> list[str]:
     """Mantiene el primer control previo o toda la prioridad previa al consolidar."""
     ordered = [*previous, *current] if summarize_all else [*previous[:1], *current, *previous[1:]]

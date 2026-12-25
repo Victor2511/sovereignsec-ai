@@ -1,8 +1,9 @@
 """Construcción del contexto de inferencia con el presupuesto UTF-8 del MVP."""
 
-from collections.abc import Callable
+from __future__ import annotations
 
-from src.state.security_state import Finding
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 
 def clip_utf8(text: str, budget: int) -> str:
@@ -13,7 +14,7 @@ def build_prompt(
     *,
     query: str,
     sanitized_scope: str,
-    findings: list[Finding],
+    findings: Sequence[Mapping[str, Any]],
     controls: list[str],
     analyst_guidance: str,
     sanitize: Callable[[str], str],
@@ -21,7 +22,8 @@ def build_prompt(
 ) -> str:
     """Incluye las referencias de la consulta actual y sanea la evidencia compuesta."""
     evidence = [
-        f'{item["severity"]} | {item["title"]} | {item["evidence_sanitized"]} | {item["remediation"]}'
+        f'{item.get("severity", "info")} | {item.get("title", "")} | '
+        f'{item.get("evidence_sanitized", "")} | {item.get("remediation", "")}'
         for item in findings
     ]
 

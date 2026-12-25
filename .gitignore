@@ -49,3 +49,20 @@ build/cpp/*.a
 build/cpp/*.dll
 build/cpp/*.so
 build/cpp/*.dylib
+
+# Subcarpetas de modelos y checkpoints de entrenamiento
+models/**/*.bin
+models/**/*.gguf
+models/**/*.safetensors
+models/**/*.onnx
+artifacts/
+
+# Salidas de benchmark / datasets pesados (ajusta si quieres versionar summary.json)
+data/evals/slm_benchmark/*.jsonl
+
+
+# Subcarpetas de modelos y artefactos de entrenamiento
+models/
+artifacts/
+data/datasets/prepared/
+data/evals/slm_benchmark/
