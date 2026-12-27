@@ -1,147 +1,85 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
 import json
+import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any
 
-from src.core_ai.reasoning import verify_model_artifact_or_raise
-from src.storage.audit_db import AuditDB
-
-SessionFactory = Callable[[Path, list[str]], Any]
+try:
+    import onnxruntime as ort  # type: ignore
+except ImportError:  # pragma: no cover
+    ort = None
 
 
 @dataclass(frozen=True)
-class OnnxManifestEntry:
-    artifact_id: str
-    sha256_hex: str
-    artifact_path: Path
-    expected_bytes: int | None = None
-    providers_full: tuple[str, ...] = ("CUDAExecutionProvider", "CPUExecutionProvider")
-    providers_lite: tuple[str, ...] = ("CPUExecutionProvider",)
+class LoadedOnnxModel:
+    name: str
+    model_path: Path
+    session: Any
+    providers_active: tuple[str, ...]
+    sha256: str
+    load_ms: float
 
 
-def load_manifest_entry(manifest_json: Path) -> OnnxManifestEntry:
-    data = json.loads(manifest_json.read_text(encoding="utf-8"))
-    raw_path = Path(data["artifact_path"])
-    resolved_path = (
-        raw_path if raw_path.is_absolute() else (manifest_json.parent / raw_path).resolve()
-    )
-    return OnnxManifestEntry(
-        artifact_id=str(data["artifact_id"]),
-        sha256_hex=str(data["sha256_hex"]).strip().lower(),
-        artifact_path=resolved_path,
-        expected_bytes=data.get("expected_bytes"),
-        providers_full=tuple(
-            data.get("providers_full", ["CUDAExecutionProvider", "CPUExecutionProvider"])
-        ),
-        providers_lite=tuple(data.get("providers_lite", ["CPUExecutionProvider"])),
-    )
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
-def _default_session_factory(artifact_path: Path, providers: list[str]) -> Any:
-    try:
-        import onnxruntime as ort  # type: ignore[import-not-found]
-    except ImportError as exc:  # pragma: no cover
-        raise RuntimeError("onnxruntime_not_installed") from exc
-
+def select_providers(profile: str = "full") -> list[str]:
+    if ort is None:
+        return []
     available = set(ort.get_available_providers())
-    selected = [p for p in providers if p in available] or ["CPUExecutionProvider"]
+    if profile == "full" and "CUDAExecutionProvider" in available:
+        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    return ["CPUExecutionProvider"]
 
-    sess_options = ort.SessionOptions()
-    sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    return ort.InferenceSession(
-        str(artifact_path),
-        sess_options=sess_options,
-        providers=selected,
+
+def load_onnx_session(
+    name: str,
+    model_path: str | Path,
+    *,
+    profile: str = "full",
+    manifest_path: str | Path | None = None,
+    intra_op_threads: int = 4,
+    verify_sha256: bool = True,
+) -> LoadedOnnxModel:
+    if ort is None:
+        raise RuntimeError("onnxruntime no está instalado en el entorno actual.")
+
+    path = Path(model_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Modelo ONNX no encontrado para '{name}': {path}")
+
+    digest = _sha256_file(path)
+    if verify_sha256 and manifest_path is not None:
+        m_path = Path(manifest_path)
+        if m_path.is_file():
+            manifest = json.loads(m_path.read_text(encoding="utf-8"))
+            expected = manifest.get("sha256")
+            if expected and expected.lower() != digest.lower():
+                raise ValueError(f"Hash SHA-256 inválido para {name}: esperado {expected}, obtenido {digest}")
+
+    t0 = time.perf_counter()
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = max(1, intra_op_threads)
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+
+    providers = select_providers(profile=profile)
+    session = ort.InferenceSession(str(path), sess_options=opts, providers=providers)
+    active = tuple(session.get_providers())
+    load_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    return LoadedOnnxModel(
+        name=name,
+        model_path=path,
+        session=session,
+        providers_active=active,
+        sha256=digest,
+        load_ms=load_ms,
     )
-
-
-class VerifiedOnnxRunner:
-    def __init__(
-        self,
-        entry: OnnxManifestEntry,
-        *,
-        audit_db: AuditDB | None = None,
-        profile: Literal["full", "lite"] = "full",
-        task: str = "onnx_inference",
-        session_factory: SessionFactory | None = None,
-    ) -> None:
-        self.entry = entry
-        self.profile = profile
-        self.task = task
-        self.verified_sha256 = verify_model_artifact_or_raise(
-            artifact_id=entry.artifact_id,
-            sha256_hex=entry.sha256_hex,
-            artifact_path=entry.artifact_path,
-            expected_bytes=entry.expected_bytes,
-            audit_db=audit_db,
-            task=task,
-            profile=profile,
-            level=0,
-        )
-        desired = list(
-            entry.providers_full if profile == "full" else entry.providers_lite
-        )
-        factory = session_factory or _default_session_factory
-        self._session = factory(entry.artifact_path, desired)
-
-    def run(self, feeds: dict[str, Any]) -> list[Any]:
-        output_names = [out.name for out in self._session.get_outputs()]
-        return self._session.run(output_names, feeds)
-
-
-class OnnxAnomalyDetector:
-    def __init__(
-        self,
-        runner: VerifiedOnnxRunner,
-        *,
-        input_name: str = "input",
-        feature_builder: Callable[[dict[str, Any]], Any] | None = None,
-    ) -> None:
-        self._runner = runner
-        self._input_name = input_name
-        self._feature_builder = feature_builder
-
-    def score(self, telemetry: dict[str, Any]) -> dict[str, Any]:
-        features = (
-            self._feature_builder(telemetry)
-            if self._feature_builder is not None
-            else [[float(telemetry.get("event_count", 0.0))]]
-        )
-        outputs = self._runner.run({self._input_name: features})
-        raw_score = outputs[0][0] if outputs and len(outputs[0]) > 0 else 0.0
-        score_val = float(raw_score[0] if isinstance(raw_score, (list, tuple)) else raw_score)
-        return {
-            "artifact_id": self._runner.entry.artifact_id,
-            "manifest_sha256": self._runner.verified_sha256,
-            "anomaly_score": score_val,
-        }
-
-
-class OnnxSafetyClassifier:
-    def __init__(
-        self,
-        runner: VerifiedOnnxRunner,
-        *,
-        input_name: str = "input",
-        feature_builder: Callable[[str, dict[str, Any]], Any] | None = None,
-    ) -> None:
-        self._runner = runner
-        self._input_name = input_name
-        self._feature_builder = feature_builder
-
-    def evaluate(self, text: str, metadata: dict[str, Any]) -> dict[str, Any]:
-        features = (
-            self._feature_builder(text, metadata)
-            if self._feature_builder is not None
-            else [[float(len(text))]]
-        )
-        outputs = self._runner.run({self._input_name: features})
-        raw_score = outputs[0][0] if outputs and len(outputs[0]) > 0 else 0.0
-        score_val = float(raw_score[0] if isinstance(raw_score, (list, tuple)) else raw_score)
-        return {
-            "artifact_id": self._runner.entry.artifact_id,
-            "manifest_sha256": self._runner.verified_sha256,
-            "risk_score": score_val,
-        }

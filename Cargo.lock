@@ -249,15 +249,11 @@ dependencies = [
 
 [[package]]
 name = "redactor_rs"
-version = "0.2.0-v2-prep"
+version = "0.2.0"
 dependencies = [
- "anyhow",
  "pyo3",
  "regex",
  "serde",
- "serde_json",
- "thiserror",
- "tracing",
 ]
 
 [[package]]
