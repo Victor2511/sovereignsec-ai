@@ -8,9 +8,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from src.intelligence.models_onnx import OnnxBundle, build_onnx_bundle
-
-
+from src.intelligence.models_onnx import OnnxBundle, RankedChunk, build_onnx_bundle
+from src.intelligence.pipeline.domain_profiles import DomainProfile
 from src.intelligence.pipeline.guarded_turn import (
     NativeRedactorRs,
     RedactionResult,
@@ -79,18 +78,36 @@ def _percentile(values: list[float], pct: float) -> float:
     return ordered[lo] + (ordered[hi] - ordered[lo]) * (idx - lo)
 
 
+def _format_profile_prompt(
+    query: str,
+    ranked: list[RankedChunk],
+    profile: DomainProfile | None,
+) -> str:
+    if profile is None:
+        return query
+    ctx_lines = [f"- [{c.chunk_id}] {c.text}" for c in ranked]
+    ctx_block = "\n".join(ctx_lines) if ctx_lines else "(sin contexto)"
+    return (
+        f"[SYSTEM]\n{profile.system_prompt}\n"
+        f"[FORMAT]\n{profile.response_format}\n"
+        f"[CONTEXT]\n{ctx_block}\n"
+        f"[USER]\n{query}"
+    )
+
+
 def _call_llama_server(
     base_url: str,
     prompt: str,
     *,
     max_tokens: int = 64,
+    temperature: float = 0.1,
     timeout_s: float = 60.0,
 ) -> tuple[str, float]:
     payload = json.dumps(
         {
             "prompt": prompt,
             "n_predict": max_tokens,
-            "temperature": 0.1,
+            "temperature": temperature,
             "stream": False,
         }
     ).encode("utf-8")
@@ -138,6 +155,7 @@ def main() -> int:
     parser.add_argument("--redaction-policy", default="strict", choices=("strict", "soc_preserve_ip"))
     parser.add_argument("--with-redactor-stub", action="store_true")
     parser.add_argument("--with-redactor-native", action="store_true")
+    parser.add_argument("--use-domain-profiles", action="store_true")
     parser.add_argument("--adversarial-check", action="store_true")
     args = parser.parse_args()
 
@@ -167,7 +185,12 @@ def main() -> int:
 
     # Warmup
     for i in range(args.warmup):
-        _call_llama_server(args.base_url, prompts[i % len(prompts)], max_tokens=args.max_tokens)
+        _call_llama_server(
+            args.base_url,
+            prompts[i % len(prompts)],
+            max_tokens=args.max_tokens,
+            temperature=0.1,
+        )
 
     records: list[dict[str, Any]] = []
     a_times: list[float] = []
@@ -180,7 +203,12 @@ def main() -> int:
 
         # Arm A: baseline directo
         t0 = time.perf_counter()
-        raw_a, _ = _call_llama_server(args.base_url, q, max_tokens=args.max_tokens)
+        raw_a, _ = _call_llama_server(
+            args.base_url,
+            q,
+            max_tokens=args.max_tokens,
+            temperature=0.1,
+        )
         total_a = (time.perf_counter() - t0) * 1000.0
         a_times.append(total_a)
         records.append(
@@ -197,9 +225,28 @@ def main() -> int:
         # Arm B: guarded_turn
         trace = _BenchTrace()
 
-        def _llm_fn(safe_q: str, _ranked: list[Any], domain: str) -> tuple[str, float]:
+        def _llm_fn(safe_q: str, _ranked: list[RankedChunk], domain: str) -> tuple[str, float]:
             _ = domain
-            return _call_llama_server(args.base_url, safe_q, max_tokens=args.max_tokens)
+            return _call_llama_server(
+                args.base_url,
+                safe_q,
+                max_tokens=args.max_tokens,
+                temperature=0.1,
+            )
+
+        def _llm_profile_fn(
+            safe_q: str,
+            ranked_chunks: list[RankedChunk],
+            profile: DomainProfile,
+        ) -> tuple[str, float]:
+            formatted = _format_profile_prompt(safe_q, ranked_chunks, profile)
+            budget = min(args.max_tokens, profile.max_tokens)
+            return _call_llama_server(
+                args.base_url,
+                formatted,
+                max_tokens=budget,
+                temperature=profile.temperature,
+            )
 
         t1 = time.perf_counter()
         out_b = run_guarded_turn(
@@ -211,6 +258,7 @@ def main() -> int:
             schema_validate_fn=_schema_validate_json_or_wrap,
             redactor=redactor,
             redaction_policy=args.redaction_policy,
+            llm_generate_with_profile_fn=_llm_profile_fn if args.use_domain_profiles else None,
         )
         total_b = (time.perf_counter() - t1) * 1000.0
         b_times.append(total_b)
@@ -229,6 +277,7 @@ def main() -> int:
                 "blocked": is_blocked,
                 "reason": out_b.get("reason"),
                 "domain": trace.domain,
+                "profile": out_b.get("profile"),
                 "risk_score": round(trace.risk_score, 4) if trace.risk_score is not None else None,
                 "spans": [
                     {
@@ -279,7 +328,7 @@ def main() -> int:
 
     backend_label = "redactor_rs" if args.with_redactor_native else ("stub_noop" if args.with_redactor_stub else "none")
     print("=== BENCHMARK A/B (GUARDED TURN) ===")
-    print(f"Redactor       : {backend_label} (policy={args.redaction_policy})")
+    print(f"Redactor       : {backend_label} (policy={args.redaction_policy}) | profiles={args.use_domain_profiles}")
     print(f"A_baseline     : avg={avg_a:.2f} ms | p50={_percentile(a_times, 50):.2f} ms | p95={_percentile(a_times, 95):.2f} ms")
     print(f"B_guarded_lite : avg={avg_b:.2f} ms | p50={_percentile(b_times, 50):.2f} ms | p95={_percentile(b_times, 95):.2f} ms")
     print(f"Overhead avg   : {diff:+.2f} ms ({pct:+.2f}%)")

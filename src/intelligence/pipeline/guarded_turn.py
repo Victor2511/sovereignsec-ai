@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Protocol, Sequence
 
 from src.intelligence.models_onnx import OnnxBundle, RankedChunk
+from src.intelligence.pipeline.domain_profiles import DomainProfile, get_domain_profile
 
 
 @dataclass(frozen=True)
@@ -116,6 +117,9 @@ def run_guarded_turn(
     redaction_policy: str = "strict",
     top_k: int = 5,
     max_context_bytes: int | None = 4096,
+    llm_generate_with_profile_fn: (
+        Callable[[str, list[RankedChunk], DomainProfile], tuple[str, float]] | None
+    ) = None,
 ) -> dict[str, Any]:
     # 1. Guard pre-SLM (fail-closed)
     with trace.span("onnx_guard", guard_stage="pre_slm"):
@@ -164,15 +168,20 @@ def run_guarded_turn(
             }
         )
 
-    # 3. Enrutamiento de dominio
+    # 3. Enrutamiento de dominio + perfil especializado
     with trace.span("onnx_route"):
         route = bundle.router.route(safe_query)
+    profile = get_domain_profile(route.domain)
     trace.domain = route.domain.value
     trace.spans[-1].metadata.update(
         {
             "domain": route.domain.value,
             "confidence": route.confidence,
             "provider": route.provider,
+            "profile_temperature": profile.temperature,
+            "profile_max_tokens": profile.max_tokens,
+            "response_format": profile.response_format,
+            "require_citations_in_context": profile.require_citations_in_context,
         }
     )
 
@@ -214,9 +223,18 @@ def run_guarded_turn(
             }
         )
 
-    # 6. Generación SLM
-    with trace.span("llm_generate", domain=route.domain.value):
-        raw_output, tps = llm_generate_fn(safe_query, ranked, route.domain.value)
+    # 6. Generación SLM (con perfil especializado si se provee callback)
+    with trace.span(
+        "llm_generate",
+        domain=route.domain.value,
+        temperature=profile.temperature,
+        max_tokens=profile.max_tokens,
+        response_format=profile.response_format,
+    ):
+        if llm_generate_with_profile_fn is not None:
+            raw_output, tps = llm_generate_with_profile_fn(safe_query, ranked, profile)
+        else:
+            raw_output, tps = llm_generate_fn(safe_query, ranked, route.domain.value)
     trace.tokens_per_sec = tps
 
     # 7. Guard post-SLM
@@ -239,7 +257,17 @@ def run_guarded_turn(
         }
 
     # 8. Validación de esquema
-    with trace.span("schema_validate"):
+    with trace.span("schema_validate", response_format=profile.response_format):
         parsed = schema_validate_fn(raw_output)
 
-    return {"blocked": False, "domain": route.domain.value, "output": parsed}
+    return {
+        "blocked": False,
+        "domain": route.domain.value,
+        "profile": {
+            "temperature": profile.temperature,
+            "max_tokens": profile.max_tokens,
+            "response_format": profile.response_format,
+            "require_citations_in_context": profile.require_citations_in_context,
+        },
+        "output": parsed,
+    }
